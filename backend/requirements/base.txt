@@ -1,0 +1,8 @@
+Django==6.1.4
+djangorestframework==3.18.3
+psycopg[binary]==3.3.10
+celery==5.7.0
+redis==8.2.0
+django-cors-headers==4.9.0
+django-filter==26.2
+Pillow==13.0.0

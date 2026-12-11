@@ -1,0 +1,1 @@
+"""Vendors domain app (placeholder)."""
