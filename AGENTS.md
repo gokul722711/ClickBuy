@@ -8,8 +8,10 @@ This document defines mandatory project-wide rules, architectural boundaries, an
 
 **ClickBuy** is a centralized multi-vendor e-commerce marketplace.
 
-- **Current Phase:** Phase 0 — Foundation & Architecture.
-- **Core Model:** Multiple vendors operate inside one centralized marketplace. Customers share a single identity, cart, checkout, and order system. Vendors manage their own catalogue, inventory, orders, shipping, and business information. Product categories support configurable, category-specific specifications, attributes, filters, and variants.
+- **Execution Strategy:** **Backend First → Frontend Second → Final Integration and Production** (complete Track 1 backend across Engineering Phases 1–5 before full Track 2 Next.js frontend buildout; see [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) for the single authoritative roadmap).
+- **Current Focus:** Engineering Phases 0–3 backend complete (`accounts`, `vendors`, `common`, `catalog`, `cart`, `checkout` boundary); Engineering Phase 4 (**Order Management Backend**) is next under Track 1 (Backend First), with full Next.js frontend deferred to Track 2.
+- **Roadmap Terminology:** Implementation follows the authoritative **Seven-Phase Engineering Roadmap** in [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md). In [`docs/PRD.md`](docs/PRD.md) (v1.6), Phase 1 vs. Phase 2 denotes **Product-Release Phases** (Initial Marketplace vs. Future Branded Storefronts).
+- **Core Model:** Multiple vendors operate inside one centralized marketplace. Customers, vendors, and platform administrators share one central `accounts.User` identity (`email` + password) and shared authentication system. Multiple vendors may sell the same canonical product via vendor-specific offers, SKUs, prices, and inventory. Category specifications, filters, and purchasable variants are dynamic and configurable.
 
 ---
 
@@ -31,8 +33,13 @@ This document defines mandatory project-wide rules, architectural boundaries, an
 2. **No Unnecessary Dependencies:** Do not add frameworks, state libraries, ORMs, CSS frameworks, or third-party services unless explicitly justified and approved. Prefer Django, DRF, PostgreSQL, Celery, Redis/Valkey, React, and Next.js built-in capabilities first.
 3. **No Premature Microservices or K8s:** Keep the backend as a **modular monolith** (a single Django project organized into clean domain apps under `backend/apps/`). Do not introduce microservices or Kubernetes manifests prematurely.
 4. **Simulated Payments Only (No Real Gateways Yet):** Support only a basic simulated payment adapter (payment attempts, status, transaction reference, failure, and retry). Do NOT integrate real payment gateways, financial ledgers, commission engines, vendor settlements, or store raw card details.
-5. **No Independent Vendor Storefronts Initially:** Preserve one centralized marketplace experience with mandatory authentication before purchase (no guest checkout). Keep vendor ownership isolated so branded storefronts can be layered on later.
-6. **No Silent Assumptions:** When requirements or technical choices are pending in `DECISION_LOG.md`, stop and clarify before implementing irreversible schema or API contracts.
+5. **Centralized Marketplace, Portal Boundaries & Checkout Rules:**
+   - **Customer Marketplace (`/`):** Default public browsing experience with a **backend-managed guest session cart** across multiple vendors (never relying exclusively on `localStorage`), safely and idempotently merged into the customer's cart upon login or registration. **Authentication is mandatory before checkout and order placement (no guest checkout).**
+   - **Vendor Portal (`/vendor`):** Entered via `/vendor` or the customer-facing account dropdown using the same shared user credentials; requires platform-approved vendor onboarding, active `VendorMembership`, and vendor-scoped RBAC.
+   - **Hidden Super Admin Portal (`/superadmin`):** Reserved entry route with **zero links** in public navigation, account dropdowns, or the footer, and **no public registration**. Never rely on URL obscurity or Django `is_staff`/`is_superuser`; enforce ClickBuy platform RBAC on both frontend routes and backend APIs.
+   - **No Independent Branded Storefronts Initially:** Keep vendor ownership isolated so Product-Release Phase 2 storefronts (`/stores/<slug>`) can layer on cleanly later.
+6. **Shared Identity & Portal Separation:** Never create separate customer and vendor user tables or credential stores. Keep Identity (*who*), Authorization (*scoped RBAC*), and Portal Context (*which experience*) separate, and ensure portal switching remains safe across concurrent browser tabs.
+7. **No Silent Assumptions or Unapproved Advances:** When business/policy choices remain open in `DECISION_LOG.md` (such as `P-01`, `P-05`–`P-09`), stop and clarify before implementing irreversible contracts. Keep Track 1 strictly focused on backend delivery until backend verification is complete.
 
 ---
 
@@ -77,6 +84,12 @@ ClickBuy/
 - **Thin API layer:** All backend communication goes through `frontend/src/lib/` API helpers—never scatter raw `fetch` URLs across UI components.
 - **Centralized UX, modular features:** Organize UI by marketplace feature under `frontend/src/features/` and keep shared primitives in `frontend/src/components/`.
 
+### Database & Migration Safety
+- Always target PostgreSQL (never SQLite) for migrations and tests.
+- Commit forward-only Django migrations in the app where models change; run `makemigrations --check --dry-run` before committing/reporting completion.
+- Never run destructive database resets or `--fake` migrations on populated/shared environments without explicit backup and user approval.
+- Keep `backend/.env*`, database dumps (`*.dump*`, `*.sql`), `backend/.venv/`, and `backend/private_media/` untracked and outside Git.
+
 ### Future Storefront Readiness
 - Do not hardcode a single-store assumption into products, inventory, orders, or shipping.
 - Keep `Vendor` as a first-class entity with a unique `slug` and business profile, and ensure fulfillment/shipping are scoped per vendor so future Phase 2 vendor-branded storefronts (`/stores/<slug>` or custom routing) can reuse the same backend APIs and data model.
@@ -85,7 +98,7 @@ ClickBuy/
 
 ## 6. Essential Project Records & Coding Standards
 
-- Authoritative records: `AGENTS.md`, `PROJECT_CONTEXT.md`, `PROJECT_STATUS.md`, `DECISION_LOG.md`, [`docs/PRD.md`](docs/PRD.md), and [`docs/SYSTEM_DESIGN.md`](docs/SYSTEM_DESIGN.md).
+- Authoritative records: `AGENTS.md`, `PROJECT_CONTEXT.md`, `PROJECT_STATUS.md`, `DECISION_LOG.md`, [`docs/PRD.md`](docs/PRD.md) (v1.6), [`docs/SYSTEM_DESIGN.md`](docs/SYSTEM_DESIGN.md), and [`docs/CATALOGUE_ARCHITECTURE.md`](docs/CATALOGUE_ARCHITECTURE.md).
 - Detailed coding references: [`docs/coding-standards/django.md`](docs/coding-standards/django.md) and [`docs/coding-standards/javascript.md`](docs/coding-standards/javascript.md).
 
 ---

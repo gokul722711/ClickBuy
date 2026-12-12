@@ -1,10 +1,10 @@
 # ClickBuy – Multi-Vendor E-Commerce Platform
 ## Product Requirements Document (PRD)
 
-**Version:** 1.5  
-**Document Status:** Updated Baseline  
-**Product Name:** ClickBuy  
-**Product Type:** Centralized Multi-Vendor E-Commerce Marketplace
+- **Version:** 1.6
+- **Document Status:** Synchronized Baseline
+- **Product Name:** ClickBuy
+- **Product Type:** Centralized Multi-Vendor E-Commerce Marketplace
 
 ---
 
@@ -41,7 +41,9 @@ The platform will maintain a distinction between the common product catalogue an
 
 ## 3. Development Phases
 
-### Phase 1 – Initial Centralized Marketplace
+> **Phase Terminology Note:** Sections 3.1 and 3.2 define **Product-Release Phases** (Product-Release Phase 1: Initial Centralized Marketplace vs. Product-Release Phase 2: Large Vendor and Enterprise Enhancements). Engineering delivery follows the **Seven-Phase Engineering Roadmap** (Engineering Phases 0–6) maintained in [`PROJECT_CONTEXT.md`](../PROJECT_CONTEXT.md) and [`PROJECT_STATUS.md`](../PROJECT_STATUS.md).
+
+### Product-Release Phase 1 – Initial Centralized Marketplace
 
 The initial development scope includes:
 
@@ -72,7 +74,7 @@ The initial development scope includes:
 - Centralized logistics provider integration.
 - Complete commission, settlement, and financial reconciliation systems.
 
-### Phase 2 – Large Vendor and Enterprise Enhancements
+### Product-Release Phase 2 – Large Vendor and Enterprise Enhancements
 
 After the initial marketplace has been developed, the platform may be extended to support larger vendors through optional branded storefronts and enhanced operational capabilities.
 
@@ -118,10 +120,22 @@ Roles and permissions must be configurable through a role-based access control (
 
 Vendor users must only access information and operations belonging to their authorized vendor organization.
 
+### 4.4 Shared Identity, Authentication, and Portal Model
+
+ClickBuy operates one centralized identity and authentication system across all portals:
+
+- **One Central User Identity:** Every human user authenticates through one central `accounts.User` record using shared email/password credentials (no separate customer and vendor user tables or credential stores).
+- **Capabilities Without Separate Accounts:** A single user may simultaneously hold customer capabilities, memberships in one or more approved vendor organizations, and (if explicitly assigned) platform administrator permissions. Vendor onboarding/approval attaches vendor membership and permissions to the existing user without creating a second account.
+- **Separation of Concerns:** Identity (*who is authenticated*), authorization (*what roles, memberships, and permissions the user holds*), and portal context (*which portal experience—Customer Marketplace `/`, Vendor Portal `/vendor`, or Super Admin Portal `/superadmin`—the user is accessing*) are strictly independent concerns.
+- **Portal Routes & Shared Credentials:** Separate portal entry routes or login interfaces may exist for customer, vendor, and administrator workflows, but all login interfaces authenticate against the same backend identity system. Entering a portal route or selecting a portal context never bypasses authentication or authorization; every protected page and API validates active status, membership, and permissions on the server.
+- **Django Admin Isolation:** Django `is_staff` and `is_superuser` flags do not automatically grant ClickBuy application-level platform administrator permissions.
+- **Multi-Tab Safety:** Because a browser shares session cookies across tabs, users switching between Customer and Vendor portals in separate tabs must not experience cross-tab authorization corruption; server-side validation and request/route-scoped context isolation apply independently per request.
+
 ## 5. Customer Portal
 
 ### 5.1 Account Management
-- Customer registration and login.
+- Customer registration and login via customer-facing account interface (shared identity).
+- Customer-facing account dropdown containing customer sign-in/sign-up, account links, and vendor registration/login entry points.
 - Account verification.
 - Password recovery.
 - Customer profile management.
@@ -140,15 +154,16 @@ Vendor users must only access information and operations belonging to their auth
 - View estimated delivery information.
 
 ### 5.3 Shopping Cart
-- Add products from multiple vendors.
-- Update product quantities.
-- Remove products.
+- Allow anonymous visitors to add offers from multiple vendors to a backend-managed guest session cart before logging in.
+- Persist the guest cart across page navigation and browser refreshes using a secure server-managed session identifier (never relying exclusively on browser `localStorage`).
+- Update product quantities and remove products in both guest and authenticated carts.
+- Automatically and idempotently merge the guest cart into the authenticated customer's cart upon login or customer registration, safely handling duplicate cart lines, unavailable offers, changed prices, and insufficient stock.
 - View vendor-wise cart items.
 - View product prices and applicable charges.
-- Revalidate stock availability and pricing before checkout.
+- Revalidate offer availability, stock quantities, and current prices before checkout.
 
 ### 5.4 Checkout
-- Authentication required before purchasing.
+- Authentication is mandatory before checkout and order placement.
 - Select or add delivery address.
 - Review products and quantities.
 - View delivery estimates and charges.
@@ -156,7 +171,7 @@ Vendor users must only access information and operations belonging to their auth
 - Confirm the order.
 - Receive order confirmation.
 
-Guest checkout will not be supported in the initial release.
+Guest checkout is strictly prohibited; visitors must log in or register before placing an order.
 
 ### 5.5 Order Management
 - View complete order history.
@@ -170,10 +185,11 @@ Guest checkout will not be supported in the initial release.
 ## 6. Vendor Portal
 
 ### 6.1 Vendor Registration and Onboarding
-- Vendor registration.
+- Vendor registration and login entry accessible via the customer-facing account dropdown as well as `/vendor`, authenticating against the shared user identity.
+- Authenticated customers can apply to become vendors using their existing ClickBuy account while retaining customer capabilities and order history.
 - Business information submission.
 - Document submission.
-- Application status tracking.
+- Application status tracking (handling draft, submitted, under-review, information-requested, rejected, suspended, and approved states cleanly).
 - Admin approval or rejection.
 - Vendor activation, suspension, and reactivation.
 
@@ -216,6 +232,10 @@ The initial finance module will remain informational and operational. A complete
 ## 7. Platform Administration
 
 The administration portal will provide centralized control over marketplace operations.
+
+- **Reserved Entry Route:** Reserve `/superadmin` for the Platform Administrator experience.
+- **Hidden Navigation Rule:** Do not expose `/superadmin` in public navigation, the customer account dropdown, or the footer.
+- **Server-Side Security Enforcement:** Route obscurity is never a security boundary. Enforce authentication and ClickBuy platform RBAC permissions independently on every protected frontend route and backend administrative API. No public Super Admin registration exists.
 
 ### 7.1 Vendor Administration
 - Review vendor applications.
@@ -540,6 +560,10 @@ The initial release will be considered functionally acceptable when:
 21. The initial release operates as a centralized marketplace without independent branded vendor storefronts.
 22. A simulated payment flow is available without requiring a real payment gateway.
 23. Centralized logistics integration is not required for the initial release.
+24. Anonymous visitors can manage a backend-persisted guest session cart across multiple vendors and see it safely merged into their customer cart on login or registration, while guest checkout remains blocked.
+25. Customer, vendor, and platform administrator portals share one central user identity and credential store, enabling customers to onboard as approved vendors without creating separate accounts.
+26. `/superadmin` is hidden from public navigation and protected server-side via ClickBuy platform RBAC (independent of Django `is_staff`/`is_superuser`), with no public admin registration.
+27. Portal context switching between customer and vendor experiences preserves multi-tab safety and enforces live server-side membership, vendor approval, and permission checks on every protected request.
 
 ## 16. Open Decisions
 
@@ -559,7 +583,7 @@ The following decisions require further discussion before their respective imple
 
 **Document End**
 
-**Product:** ClickBuy  
-**Version:** 1.5  
-**Scope:** Initial Centralized Multi-Vendor Marketplace  
-**Future Direction:** Optional Branded Vendor Storefronts and Enterprise Capabilities
+- **Product:** ClickBuy
+- **Version:** 1.6
+- **Scope:** Initial Centralized Multi-Vendor Marketplace (Product-Release Phase 1)
+- **Future Direction:** Optional Branded Vendor Storefronts and Enterprise Capabilities (Product-Release Phase 2)

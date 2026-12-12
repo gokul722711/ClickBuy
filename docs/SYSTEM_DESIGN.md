@@ -1,6 +1,8 @@
 # ClickBuy — System Design (`docs/SYSTEM_DESIGN.md`)
 
-Authoritative technical design for **ClickBuy** Phase 0: system architecture, PostgreSQL data model & ER diagram, initial `/api/v1/` API contracts, repository conventions, and local development plan.
+Authoritative technical architecture for **ClickBuy**: system topology, shared identity/portal architecture, PostgreSQL data model & ER diagram, `/api/v1/` contracts, repository conventions, and local development environment.
+
+> **Design Status:** Reflects the approved **Backend First → Frontend Second → Final Integration & Production** strategy and approved architecture baselines (`R-03`, `R-07`, `P-04`, `R-08`, `D-23`). Unresolved future business policies (`P-01`, `P-02`, `P-05`–`P-09`) remain marked **Pending** in [`DECISION_LOG.md`](../DECISION_LOG.md).
 
 ---
 
@@ -12,11 +14,11 @@ Authoritative technical design for **ClickBuy** Phase 0: system architecture, Po
 +-------------------------------------------------------------------+
 |                   Client Browser (Desktop / Mobile)               |
 +---------------------------------+---------------------------------+
-                                  | HTTPS (Accept-Language, Auth)
+                                  | HTTPS (Session Cookie, CSRF, Accept-Language)
                                   v
 +-------------------------------------------------------------------+
 |              Next.js Frontend (React, JS / JSX Only)              |
-|     Central Marketplace UI  |  Vendor Portal  |  Account / Orders |
+|  Customer Marketplace (/) | Vendor Portal (/vendor) | /superadmin |
 +---------------------------------+---------------------------------+
                                   | JSON /api/v1/
                                   v
@@ -36,7 +38,7 @@ Authoritative technical design for **ClickBuy** Phase 0: system architecture, Po
 - **`accounts`**: Users (`AUTH_USER_MODEL = "accounts.User"`, email-primary with no `username`, `is_email_verified`), configurable RBAC (`Role` with `platform`/`vendor`/`customer` scope, `Permission`, `UserRole`), `CustomerProfile`, `UserPreference` (independent `language`, `currency`, `country`, `time_zone`, `tax_jurisdiction`), `Address`.
 - **`vendors`**: `Vendor` (`public_id` UUID + `slug`, status), `VendorApplication` (draft -> submitted -> under_review -> info_requested -> approved/rejected), `VendorApplicationDocument` (private `STORAGES["private"]`, never public URL), `VendorApplicationHistory` (append-only), `VendorShippingProfile` (dispatch location, handling time, shipping estimates), `VendorMembership` (scoped vendor RBAC: Vendor Owner, Store Manager, Product Manager, Inventory Manager, Order Manager, Finance Staff).
 - **`catalog`**: `Category`, `Brand`, `CategoryAttribute`, `AttributeOption`, common `Product` (identity & specifications), `ProductVariant` (common purchasable variant definitions), `VendorOffer` (vendor SKU, price, selling conditions per variant), `Inventory`, `StockMovement`, `ProductMedia`.
-- **`cart`**: Unified customer `Cart` and `CartItem` referencing `VendorOffer` across multiple vendors.
+- **`cart`**: Unified guest session (`session_key` / secure guest cart token) and authenticated customer `Cart` + `CartItem` referencing `VendorOffer` across multiple vendors, with idempotent login/registration merge.
 - **`orders`**: Checkout orchestration, parent `Order`, per-vendor `VendorOrder`, `OrderStatusHistory`, immutable `OrderItem`, `PaymentAttempt` (simulated adapter with duplicate-callback safety), `ReturnRequest` / `ReturnItem` / `RefundRecord`.
 - **`shipping`**: Vendor-managed `Shipment`, delivery estimate calculation inputs (customer PIN, vendor dispatch location, prep time, stock), and chronological `ShipmentEvent` tracking.
 - **`common`**: Base timestamp/UUID helpers, DRF exception handler, centralized RBAC & portal context (`common.permissions`, `common.portals`, `PORTAL_SESSION_KEY`), rate-limiting helpers, upload validators, `HomepageSection`, `Notification`, `AuditLog`, i18n helpers.
@@ -46,7 +48,22 @@ Authoritative technical design for **ClickBuy** Phase 0: system architecture, Po
 - **Celery + Redis/Valkey:** Handles async notifications, account verification/password-reset emails, low-stock alerts, expired inventory reservation cleanup (`Beat`), and cache invalidation; Redis/Valkey also backs DRF rate limiting for sensitive endpoints.
 - **Vendor Isolation:** Every `/vendor/` endpoint resolves the acting user's server-side portal session (`VendorMembership` role + RBAC permissions for `Vendor.public_id` UUID) via `resolve_vendor_context` / `IsVendorMemberWithPermission`, revalidates live DB status (`approved` vendor + `active` membership), and filters querysets by `vendor_id`—client-supplied vendor IDs are never trusted without authorization.
 - **Internationalization (i18n):** Middleware/request context detects `Accept-Language`, falls back to platform default, applies persisted `UserPreference.language` for authenticated users, and keeps `language`, `currency`, `country`, `time_zone`, and `tax_jurisdiction` independent.
-- **Future Phase 2 Storefront Readiness:** `Vendor.slug` and strict `VendorOffer` / `VendorOrder` scoping allow future `/stores/<slug>` branded storefronts to reuse the shared marketplace core without redesign.
+- **Future Product-Release Phase 2 Readiness:** `Vendor.slug` and strict `VendorOffer` / `VendorOrder` scoping allow future `/stores/<slug>` branded storefronts to reuse the shared marketplace core without redesign.
+
+### 1.4 Shared Identity, Routes, Authorization & Multi-Tab Portal Context
+
+1. **Identity, Authorization & Portal Context Separation:**
+   - **Identity (Authentication):** One central `accounts.User` model (`email` + password, no `username`) via Django Session Authentication + CSRF (`R-02`). All portal login interfaces authenticate against `/api/v1/auth/login/` using the exact same credentials—no separate user tables or credential stores exist.
+   - **Authorization (RBAC):** Custom scoped RBAC (`Permission`, `Role`, `UserRole` for `customer` and `platform` scopes; `VendorMembership` for `vendor` scope). Django's `is_staff` and `is_superuser` flags are reserved solely for `/admin/` (Django Admin ops) and **never** grant ClickBuy platform RBAC permissions (`HasPlatformPermission`).
+   - **Route & Navigation Conventions:**
+     - **Customer Marketplace (`/`):** Default experience; public browsing + guest session cart; customer account dropdown offers customer sign-in/sign-up, profile/orders, and vendor login/onboarding entry points.
+     - **Vendor Portal (`/vendor`):** Entered via `/vendor` or the customer account dropdown using shared credentials; customer-to-vendor onboarding attaches an approved `Vendor` + `VendorMembership` to the existing `User` while retaining customer capabilities and order history.
+     - **Super Admin Portal (`/superadmin`):** Reserved restricted route **omitted** from all public navigation, account dropdowns, and footers, with no public registration. Both Next.js route guards and backend `/api/v1/admin/*` APIs enforce `HasPlatformPermission` server-side.
+2. **Existing Portal Context Implementation (`common/portals.py` & `common/permissions.py`) & Multi-Tab Limitations:**
+   - **Current Behavior:** `/api/v1/portals/select/` and `/api/v1/portals/vendors/select/` store `request.session["clickbuy_portal_context"] = {"portal": ..., "vendor_public_id": ...}`. `resolve_vendor_context(request)` and `IsVendorMemberWithPermission` read this session key, verify any optional `X-Vendor-ID` header matches it, and revalidate live `VendorMembership.status == ACTIVE` and `Vendor.status == APPROVED` against PostgreSQL. Meanwhile, `/api/v1/admin/vendor-applications/*` checks `HasPlatformPermission` independently of `clickbuy_portal_context`.
+   - **Multi-Tab Hazard:** Because all tabs in a browser share one `sessionid` cookie, mutating one global `clickbuy_portal_context` dict in Tab B (e.g., switching from Vendor to Customer, switching Vendor `V1` -> `V2`, or clearing context) immediately changes what Tab A sees on its next request—causing Tab A's `/vendor` API calls to fail with HTTP 403 or mismatch `X-Vendor-ID`.
+   - **Live State & Session Expiry:** Because `resolve_vendor_context()` and `HasPlatformPermission` query PostgreSQL on every request, session expiry returns HTTP 401/403, vendor suspension (`VendorStatus.SUSPENDED`) or membership suspension (`MembershipStatus.SUSPENDED`) clears stale context (`clear_portal_session`) and immediately denies access, and RBAC permission changes take effect immediately without requiring re-login.
+   - **Approved Request-Scoped Vendor Authorization (`R-08`):** Preserve shared `sessionid` authentication, evaluate customer APIs (`/api/v1/me/*`, `/cart/*`, `/orders/*`) and platform admin APIs (`/api/v1/admin/*`) strictly from active user identity + scoped RBAC (never failing because another tab used `/vendor`), and authorize `/api/v1/vendor/*` endpoints using **request-scoped vendor context** (`X-Vendor-ID` header or URL path `/api/v1/vendors/{vendor_public_id}/...` validated live via `get_active_vendor_membership()`, with safe fallback to `PORTAL_SESSION_KEY` when absent). Keep `/api/v1/portals/*` for capability discovery and optional UI default preference rather than a cross-tab lock.
 
 ---
 
@@ -57,7 +74,8 @@ Authoritative technical design for **ClickBuy** Phase 0: system architecture, Po
 | Tier | Entities | Notes |
 |---|---|---|
 | **Core (Phase 1–3)** | `User`, `Role`, `Permission`, `UserRole`, `UserPreference`, `CustomerProfile`, `Address`, `Vendor`, `VendorApplication`, `VendorApplicationDocument`, `VendorApplicationHistory`, `VendorShippingProfile`, `VendorMembership`, `Category`, `Brand`, `CategoryAttribute`, `AttributeOption`, `Product`, `ProductVariant`, `VendorOffer`, `Inventory`, `StockMovement`, `ProductMedia`, `HomepageSection`, `Notification`, `AuditLog` | RBAC, vendor isolation, onboarding applications/docs/history, shipping profiles, hierarchical categories, brands, dynamic attributes, common product/variant vs. vendor offer/inventory separation, homepage config, notifications. |
-| **Core (Phase 4–5)** | `Cart`, `CartItem`, `Order`, `VendorOrder`, `OrderItem`, `OrderStatusHistory`, `PaymentAttempt`, `Shipment`, `ShipmentEvent` | Unified multi-vendor checkout, parent/sub-order split, status history, simulated payment retries, vendor tracking. |
+| **Core (Engineering Phase 2 — Catalogue)** | `Category`, `Brand`, `CategoryAttribute`, `AttributeOption`, `Product`, `ProductVariant`, `VendorOffer`, `Inventory`, `StockMovement`, `ProductMedia` | Detailed design in [`docs/CATALOGUE_ARCHITECTURE.md`](CATALOGUE_ARCHITECTURE.md). Storage (`R-03`), canonical governance (`R-07`), and moderation (`P-04`) await approval before implementation. |
+| **Core (Engineering Phase 3–4)** | `Cart`, `CartItem`, `Order`, `VendorOrder`, `OrderItem`, `OrderStatusHistory`, `PaymentAttempt`, `Shipment`, `ShipmentEvent` | Guest session + authenticated cart merge (`D-23`), authenticated checkout (`D-05`), parent/sub-order split, simulated payment retries, vendor tracking. |
 | **Phase 5+ / Policy-Gated** | `ReturnRequest`, `ReturnItem`, `RefundRecord` | Schema designed now; business rules gated on Pending Decision `P-05`. |
 | **Future Extensions (Deferred)** | `VendorStorefrontConfig`, `PaymentGatewayWebhook`, `VendorLedgerEntry`, `VendorPayout`, `ShippingRateRule` | Excluded from initial migrations until storefront/payment/settlement phases. |
 
@@ -94,7 +112,7 @@ erDiagram
     Product ||--o{ ProductMedia : has
     ProductVariant ||--o{ ProductMedia : overrides
 
-    User ||--o| Cart : owns
+    User |o--o| Cart : owns_auth
     Cart ||--o{ CartItem : contains
     VendorOffer ||--o{ CartItem : referenced_in
 
@@ -121,7 +139,7 @@ erDiagram
 
 ### 2.3 Key Schema Design Rules (Satisfying All 8 Data Requirements)
 
-1. **Common Product & Variant vs. Vendor Offer (PRD 8.4 & 5.2):** `Product` holds canonical identity (`category_id`, `brand_id`, localized `title`, `slug`, `description`, `specifications` JSONB, `ProductMedia`) and owns canonical `ProductVariant` definitions (at least one default variant per product). `VendorOffer` (`vendor_id`, `product_variant_id`, `vendor_sku`, `price`, `status`, `handling_time_days`) represents each vendor's listing of a variant so multiple vendors can sell the exact same product/variant with distinct SKUs, prices, and stock. *(Moderation/creation rule tracked in `DECISION_LOG.md` `R-07`/`P-04`.)*
+1. **Common Product & Variant vs. Vendor Offer (PRD 8.4 & [`docs/CATALOGUE_ARCHITECTURE.md`](CATALOGUE_ARCHITECTURE.md)):** `Product` holds canonical identity (`category_id`, `brand_id`, localized `title`, `slug`, `description`, `specifications`, `ProductMedia`) and canonical `ProductVariant` definitions (at least one default variant per product). `VendorOffer` (`vendor_id`, `product_variant_id`, `vendor_sku`, `price`, `status`, `handling_time_days`) represents each vendor's listing of a variant so multiple vendors can sell the exact same product/variant with distinct SKUs, prices, and stock. *(Canonical creation/merge `R-07`, attribute storage `R-03`, and moderation `P-04` remain Proposed/Pending until approved.)*
 2. **Specifications vs. Variants:** `CategoryAttribute` flags `is_specification` (informational, stored on `Product.specifications`) vs. `is_variant_axis` (purchasable differentiators like Size/Color, stored on `ProductVariant.variant_attributes`).
 3. **Dynamic Attributes & Inheritance (No Hardcoded Category Columns):** `Category` maintains a materialized `path` (or ancestor lookup) for fast inheritance; `CategoryAttribute` stores `code`, `data_type` (`text`, `number`, `boolean`, `select`, `multi_select`), `unit`, `validation_rules` JSONB, `labels` JSONB, `is_required`, `is_searchable`, `is_filterable`, `is_displayable`, `is_variant_axis`, `inherit_to_children`, and `display_order`.
 4. **Key Constraints & Indexes:**
@@ -130,7 +148,10 @@ erDiagram
    - Discovery & Search: PostgreSQL **GIN indexes** on `Product.specifications` and `ProductVariant.variant_attributes` JSONB, `pg_trgm` / full-text `SearchVector` GIN index on `Product` searchable text, and B-tree indexes on `Product(category_id, status)` and `VendorOffer(status, price)`.
 5. **Explicit Vendor Ownership:** `VendorOffer`, `VendorShippingProfile`, `VendorOrder`, `Shipment`, and `StockMovement` enforce `vendor_id` scoping.
 6. **Transaction-Safe Inventory Reservation & Alerts:** `Inventory` (1:1 with `VendorOffer`) tracks `quantity_on_hand`, `quantity_reserved`, and `low_stock_threshold` (`CheckConstraint: quantity_on_hand >= 0`, `quantity_reserved >= 0`, `quantity_reserved <= quantity_on_hand`). Checkout locks `Inventory` rows in deterministic PK order (`order_by("id")` + `select_for_update()`) inside `@transaction.atomic` to prevent overselling and deadlocks, logs immutable `StockMovement` rows (`reserve`, `release`, `commit`, `restock`, `adjustment`), and triggers a Celery low-stock alert (`Notification`) when available stock drops to or below `low_stock_threshold`.
-7. **Multi-Vendor Checkout, Parent/Sub-Orders & Cancellations:** `Cart` holds `CartItem`s (`(cart_id, vendor_offer_id)` unique) across vendors. Checkout creates one parent `Order` (shipping address snapshot, currency, totals, payment state) and groups items by `vendor_id` into `VendorOrder`s (`OrderItem` snapshots of title, SKU, variant attributes, unit price, quantity). Both `Order` and `VendorOrder` log `OrderStatusHistory` and support cancellation metadata (`cancelled_at`, `cancellation_reason`, `cancelled_by`) with `StockMovement('release')` on pre-dispatch cancellation.
+7. **Guest Session Cart, Merge on Login/Register & Multi-Vendor Checkout (`D-23`, `D-05`):**
+   - `Cart` supports either an authenticated `user_id` (`status='active'`, partial unique on `user_id`) OR an anonymous backend-managed `guest_token` / `session_key` (`status='active'`, partial unique on `guest_token`)—never relying solely on browser `localStorage`.
+   - Upon customer login or registration, `@transaction.atomic` runs an **idempotent guest-cart merge**: locks both guest and user carts (`select_for_update`), skips or flags unavailable/suspended vendor offers, re-fetches live `VendorOffer.price` and `Inventory` availability, combines quantities for matching `vendor_offer_id` lines capped safely to available stock (recording any adjustments/warnings in response metadata), and marks the guest cart `merged` so replay cannot duplicate items.
+   - `POST /api/v1/checkout/` strictly enforces `IsAuthenticated` + `IsCustomerUser` (no guest checkout), revalidates prices/stock, locks `Inventory` rows, creates one parent `Order` and per-vendor `VendorOrder`s (`OrderItem` snapshots), and logs `OrderStatusHistory` + cancellation/release metadata.
 8. **Simulated Payments, Returns, Notifications & Audit:**
    - `PaymentAttempt`: `order_id`, `adapter`, `amount`, `currency`, `status` (`initiated`, `pending`, `succeeded`, `failed`, `cancelled`), `transaction_reference`, `failure_reason`, `idempotency_key` (unique), `external_reference` (partial unique when non-null, for duplicate-callback safety). **Zero card PAN/CVV fields.**
    - `ReturnRequest` / `ReturnItem` / `RefundRecord`: linked to `VendorOrder` / `OrderItem` for permitted vendor/admin return workflows (`P-05`).
@@ -254,11 +275,13 @@ erDiagram
 #### 9. Cart & Checkout
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET` | `/api/v1/cart/` | Retrieve unified cart grouped by vendor with live stock/price checks | Authenticated |
-| `POST` | `/api/v1/cart/items/` | Add vendor offer (`vendor_offer_id`, `quantity`) to cart | Authenticated |
-| `PATCH/DELETE` | `/api/v1/cart/items/{id}/` | Update quantity or remove cart line | Authenticated (Owner) |
-| `POST` | `/api/v1/cart/validate/` | Revalidate stock availability, prices & delivery estimates before checkout | Authenticated |
-| `POST` | `/api/v1/checkout/` | Validate cart, reserve stock (`select_for_update`), create `Order` + `VendorOrder`s + initial `PaymentAttempt` | Authenticated |
+| `GET` | `/api/v1/cart/` | Retrieve guest-session or customer cart grouped by vendor with live stock/price revalidation | Public (Session) / Authenticated |
+| `POST` | `/api/v1/cart/items/` | Add vendor offer (`vendor_offer_public_id`, `quantity`) to guest or customer cart | Public (Session) / Authenticated |
+| `PATCH/DELETE` | `/api/v1/cart/items/{item_uuid}/` | Update quantity or remove line in owning guest/customer cart | Owner (Session / User) |
+| `POST` | `/api/v1/cart/validate/` | Revalidate offer availability, live prices, stock & order bounds | Public (Session) / Authenticated |
+| `POST` | `/api/v1/cart/merge/` | Explicit idempotent guest-to-customer merge fallback (also triggered automatically on login/register) | Authenticated (`IsCustomerUser`) |
+| `POST` | `/api/v1/checkout/validate/` | Authoritative delivery address, cart, stock & multi-vendor totals preview | Authenticated (`IsCustomerUser`) |
+| `POST` | `/api/v1/checkout/` | Idempotent checkout (`Idempotency-Key`): lock cart, reserve stock (`select_for_update`), simulate payment, persist `CheckoutSubmission` & hand off `ParentOrderContract` to Phase 4 (**No guest checkout**) | Authenticated (`IsCustomerUser`) |
 
 *Sample `POST /checkout/` request & response:*
 ```json
@@ -347,9 +370,10 @@ ClickBuy/
 │       └── styles/           # Global CSS / CSS Modules
 ├── deploy/                   # Deferred Linux Dockerfiles & K8s manifests (Phase 6)
 ├── docs/
-│   ├── PRD.md                # Authoritative product requirements (v1.5)
-│   ├── SYSTEM_DESIGN.md      # Technical design (this file)
-│   └── coding-standards/     # django.md & javascript.md reference standards
+│   ├── PRD.md                    # Authoritative product requirements (v1.6)
+│   ├── SYSTEM_DESIGN.md          # Technical design (this file)
+│   ├── CATALOGUE_ARCHITECTURE.md # Phase 2 catalogue ER, constraints & API design
+│   └── coding-standards/         # django.md & javascript.md reference standards
 ```
 
 ### Key Coding & Workflow Conventions
@@ -364,27 +388,19 @@ ClickBuy/
 
 ## 5. Local Development Environment Plan
 
-### 5.1 Verified Host Inspection (Linux)
+### 5.1 Verified Host & Local Environment Status
 | Component | Status on Host | Notes |
 |---|---|---|
-| **Python / pip** | `Python 3.15.2`, `pip 26.1.2` | Installed. Verify wheel compatibility for Django/psycopg/Celery/Pillow in Phase 1 `.venv`. |
-| **Node.js / npm** | `Node v22.23.1`, `npm 11.7.0` | Installed and ready for Next.js. |
-| **PostgreSQL** | `psql 18.3` (running on `:5432`) | Installed and accepting local connections. |
-| **Redis / Valkey** | `Valkey v9.1.4` (`redis-server`/`valkey-server`) | Installed, **currently stopped** on `127.0.0.1:6379`. |
-| **Celery** | `5.6.3` (global CLI) | Will be pinned cleanly inside `backend/.venv`. |
-| **Docker / kubectl** | Not installed | Not needed for Phase 0/1 local native development. |
+| **Python / `.venv`** | `Python 3.15.2` + `backend/.venv` | Active with pinned requirements (`Django 6.1.4`, `DRF 3.18.3`, `Celery 5.7.0`, `Pillow 13.0.0`, `ruff 0.17.7`). |
+| **Node.js / Frontend** | `Node v22.23.1`, `npm 11.7.0` | Next.js `16.5.1` + React `19.2.0` JS/JSX foundation initialized & building cleanly. |
+| **PostgreSQL** | `psql 18.3` (running on `:5432`) | Local `clickbuy` DB (owner `clickbuy`) provisioned and migrated (22 migrations applied). |
+| **Redis / Valkey** | `Valkey v9.1.4` | Installed locally; currently stopped (`D-22` keeps it optional in `local.py` with `THROTTLE_FAIL_OPEN=True`). Start before Celery worker/throttle verification. |
+| **Docker / kubectl** | Deferred to Phase 6 | Not needed for local native development (`R-06`). |
 
-### 5.2 Phase 1 Preparation & Env Conventions (Do Not Execute Until Phase 1 Approval)
-1. **PostgreSQL role/DB (one-time, `CREATEDB` needed for Django test DBs):**
-   `CREATE USER clickbuy WITH PASSWORD '<dev_password>' CREATEDB;` and `CREATE DATABASE clickbuy OWNER clickbuy;`
-2. **Start Valkey/Redis service:** start local `valkey` / `redis` service on `127.0.0.1:6379`.
-3. **Environment variables (`.env.example` committed; `.env*` gitignored):**
-   - Backend: `DJANGO_DEBUG`, `DJANGO_SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`, `CELERY_BROKER_URL`, `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`
-   - Frontend: `NEXT_PUBLIC_API_BASE_URL`
-4. **Proposed Core Dependencies:**
-   - Backend: `Django`, `djangorestframework`, `psycopg[binary]`, `celery`, `redis`, `django-cors-headers`, `django-filter`, `Pillow`, `gunicorn` (prod), `ruff` (dev), `drf-spectacular` (optional OpenAPI).
-   - Frontend: `next`, `react`, `react-dom`, `eslint`, `eslint-config-next`.
-5. **Local Workflow (Phase 1+):** create `backend/.venv`, `pip install -r requirements/dev.txt`, `migrate`, `runserver`, `celery -A config worker -l info`; in `frontend/`, `npm install` and `npm run dev`.
+### 5.2 Standard Local Commands
+1. **Backend:** `cd backend && source .venv/bin/activate && python manage.py runserver` (and `celery -A config worker -l info` once Valkey is running).
+2. **Frontend:** `cd frontend && npm run dev` (`NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000/api/v1` in `.env.local`).
+3. **Secrets & Env:** Never commit `.env*`, dumps, `backend/.venv/`, or `backend/private_media/`; commit `.env.example` templates only.
 
 ---
 

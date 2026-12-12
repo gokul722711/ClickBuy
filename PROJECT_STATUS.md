@@ -1,25 +1,30 @@
 # ClickBuy — Project Status
 
-- **Current Phase:** Phase 1 — Pre-Publishing Database & Verification Checkpoint Complete
-- **Phase Status:** Local `clickbuy` database recreated, migrated, and verified; **awaiting GitHub publishing review and approval**
-- **Last Updated:** 2026-12-11
+- **Execution Track:** **Track 1 — Complete Backend Development** (`Backend First → Frontend Second → Final Integration and Production`)
+- **Current Focus:** **Phases 0, 1, 2 & 3** backend complete and verified — next milestone is **Engineering Phase 4 (Order Management Backend)** (`Order`, `VendorOrder`, `OrderItem`, `OrderStatusHistory`, `PaymentAttempt`, `Shipment`, `ShipmentEvent`, cancellations, returns/refunds); full frontend remains deferred to Track 2
+- **GitHub Baseline:** Preserves published baseline commits `ec56ee3`, `ce12d56`, and `d83569d` on `origin/main`
+- **Last Updated:** 2026-12-12
 
-## Completed in Phase 0
-- [x] Repository structure, `.gitignore`, `.editorconfig`, authoritative PRD v1.5 (`docs/PRD.md`), and consolidated docs established and signed off (`R-01`, `R-02`, `R-04`, `R-05`, `R-06`, `P-03` approved).
+*(See [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) for the authoritative Seven-Phase Engineering Roadmap and 3-track execution strategy.)*
 
-## Completed in Phase 1
-- [x] **Task 1–2:** Created `backend/.venv` (Python `3.15.2`), initialized modular Django + DRF + Celery skeleton + `/api/v1/health/`, and initialized Next.js `16.5.1` App Router + CSS Modules (JS/JSX only) skeleton.
-- [x] **Task 3A–3D:** Implemented custom email-primary `User` (`AUTH_USER_MODEL = "accounts.User"`), `CustomerProfile`, custom RBAC (`Permission`, `Role`, `UserRole` + 11 seeded PRD roles & 22 permissions), customer authentication (`/api/v1/auth/*`), vendor onboarding (`/api/v1/vendors/*`, `/api/v1/admin/vendor-applications/*`), and centralized portal authorization (`/api/v1/portals/*`).
-- [x] **Pre-Publishing Database Migration Checkpoint:**
-  - Backed up pre-recreation `clickbuy` DB safely outside the repo (`clickbuy_pre_recreate_20261211.dump`).
-  - Recreated `clickbuy` (owner `clickbuy`) and applied all 22 migrations cleanly (`accounts.0001`–`0002`, `vendors.0001`–`0002`, `admin`, `auth`, `contenttypes`, `sessions`).
-  - Verified `showmigrations`, `manage.py check`, `makemigrations --check --dry-run` (`No changes detected`), `ruff check .`, 41/41 backend tests, `npm run lint` + `npm run build`, and live HTTP API smoke tests against `clickbuy`.
-  - Created local development superuser (`devadmin@clickbuy.local`).
+---
 
-## Current Blockers / Approval Gates
-- **GitHub Publishing Gate:** All changes remain uncommitted on branch `main`; awaiting user review and approval for stage-by-stage Git commits and push.
-- **Optional Local Service:** Valkey is currently stopped on `127.0.0.1:6379` (optional per `D-22`).
-- **Deferred Decisions:** `R-03` & `R-07` (Phase 3), `P-01`, `P-02`, `P-04`–`P-10` remain open in [`DECISION_LOG.md`](DECISION_LOG.md).
+## Roadmap Progress Overview
 
-## Next Actionable Task
-Upon user review and approval, execute the stage-by-stage GitHub publishing process (ensuring all migration files are committed in their appropriate stage commits and `.env*` / dumps / `.venv` remain untracked).
+| Engineering Phase | Documentation | Backend | Frontend *(Track 2)* | Status |
+|---|---|---|---|---|
+| **0 — Project Foundation** | Complete | N/A | N/A | **Complete** |
+| **1 — Backend Foundation** | Complete | Complete *(Auth, RBAC, Profiles, Addresses, Preferences, Onboarding, Vendor Members/Governance, `R-08`, `AuditLog`)* | Deferred to Track 2 *(skeleton operational)* | **Complete (Backend)** |
+| **2 — Catalogue Management** | Complete | Complete *(Taxonomy, Attributes, Canonical Products, Variants, Media, Offers, Inventory, StockMovement, Low-Stock Alerts, Offer Moderation & Public Search/Filters)* | Deferred to Track 2 | **Complete (Backend)** |
+| **3 — Customer Experience** | Complete | Complete *(Accounts, Addresses, Preferences, Multi-Vendor Guest/Auth Cart, Idempotent Login/Register Merge, Auth-Only Checkout Validation, Idempotent Execution & Phase 4 Order Boundary)* | Deferred to Track 2 | **Complete (Backend)** |
+| **4 — Order Management** | Drafted | Not started *(gated on `P-05`, `P-06`, `P-07`)* | Deferred to Track 2 | **Not started** |
+| **5 — Vendor Portal & Admin** | Drafted | Partial *(onboarding review + audit/vendor APIs)* | Deferred to Track 2 | **Partial** |
+| **6 — Production Preparation** | Drafted | Partial *(`prod.py` guards only)* | Deferred to Track 2 | **Not started** |
+
+---
+
+## Open Business Decisions (Future Phases)
+- **`P-01`**, **`P-05`**, **`P-06`**, **`P-07`**: Payment collection model, cancellations/returns, taxation/invoicing, and shipping charges (needed for Phase 3–4 checkout/orders).
+- **`P-02`**, **`P-08`**, **`P-09`**: Commissions/settlements, production hosting/K8s, and Product-Release Phase 2 enterprise storefronts.
+
+*(Approved technical/product baseline includes `R-03`, `R-07`, `P-04`, `R-08`, and `P-10`/`D-23` in [`DECISION_LOG.md`](DECISION_LOG.md).)*
