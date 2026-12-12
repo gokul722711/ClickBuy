@@ -301,35 +301,52 @@ erDiagram
 #### 10. Orders & Sub-Orders
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET` | `/api/v1/orders/` | List customer's parent orders | Customer (Owner) |
-| `GET` | `/api/v1/orders/{order_number}/` | Order detail with nested `vendor_orders`, items, payments, shipments | Customer (Owner) |
-| `GET` | `/api/v1/vendor/orders/` | List vendor's `VendorOrder` sub-orders | Vendor Member (Scoped) |
-| `GET/PATCH` | `/api/v1/vendor/orders/{id}/` | View sub-order or advance fulfillment status (`confirmed` -> `packing` -> `dispatched`) | Vendor (`owner`/`manager`) |
+| `GET` | `/api/v1/orders/` | List customer's parent orders (`?status=`) | Customer (`customer.orders.view`) |
+| `GET` | `/api/v1/orders/{order_uuid}/` | Order detail with nested `vendor_orders`, items, shipments, status history, payments, refunds | Customer (`customer.orders.view`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/orders/` | List vendor's `VendorOrder` sub-orders (`?status=`) | Vendor RBAC (`vendor.orders.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/orders/{vendor_order_uuid}/` | Retrieve vendor sub-order detail | Vendor RBAC (`vendor.orders.manage`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/orders/{vendor_order_uuid}/transition/` | Advance fulfillment status (`processing`, `packed`) | Vendor RBAC (`vendor.orders.manage`) |
 
 #### 11. Payments (Simulated)
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET` | `/api/v1/orders/{order_number}/payments/` | List payment attempts for order | Customer (Owner) |
-| `POST` | `/api/v1/orders/{order_number}/payments/retry/` | Create new simulated `PaymentAttempt` (`idempotency_key`, optional test outcome) | Customer (Owner) |
+| `POST` | `/api/v1/orders/{order_uuid}/payments/retry/` | Idempotently create simulated `PaymentAttempt` (`idempotency_key`, test outcome) | Customer (`customer.cart.manage`) |
 
 #### 12. Shipping & Tracking
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET/PATCH` | `/api/v1/vendor/shipping-profile/` | Manage vendor dispatch location, prep time & shipping estimate settings | Vendor RBAC (`Vendor Owner`/`Store Manager`) |
-| `POST` | `/api/v1/vendor/orders/{id}/shipments/` | Create shipment (`carrier`, `tracking_number`) & mark dispatched | Vendor RBAC (`Order Manager`/`Store Manager`) |
-| `POST` | `/api/v1/vendor/shipments/{id}/events/` | Append `ShipmentEvent` (`in_transit`, `out_for_delivery`, `delivered`) | Vendor RBAC (`Order Manager`/`Store Manager`) |
-| `GET` | `/api/v1/orders/{order_number}/shipments/` | Customer view of shipments and tracking timeline | Customer (Owner) |
+| `GET/PUT/PATCH` | `/api/v1/vendors/{vendor_uuid}/shipping-profile/` | Manage vendor dispatch origin, prep time & estimated delivery bounds | Vendor RBAC (`vendor.profile.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/shipments/` | List shipments scoped to vendor | Vendor RBAC (`vendor.orders.manage`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/orders/{vendor_order_uuid}/shipments/` | Create shipment, commit reserved inventory & mark sub-order `shipped` | Vendor RBAC (`vendor.orders.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/shipments/{shipment_uuid}/` | Retrieve vendor shipment and tracking timeline | Vendor RBAC (`vendor.orders.manage`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/shipments/{shipment_uuid}/events/` | Append immutable `ShipmentEvent` (`in_transit`, `out_for_delivery`, `delivered`) | Vendor RBAC (`vendor.orders.manage`) |
+| `GET` | `/api/v1/orders/{order_uuid}/shipments/` | Customer view of shipments and tracking timeline across sub-orders | Customer (`customer.orders.view`) |
 
-#### 13. Returns & Cancellations
+#### 13. Cancellations, Returns & Simulated Refunds
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `POST` | `/api/v1/orders/{order_number}/cancel/` | Request cancellation of eligible order/sub-order | Customer (Owner) |
-| `POST/GET` | `/api/v1/returns/` | Submit or list customer return requests | Customer (Owner) |
-| `GET/PATCH` | `/api/v1/vendor/returns/{id}/` | Vendor review/approve/reject/mark-received for vendor sub-order returns | Vendor (`owner`/`manager`) |
+| `POST` | `/api/v1/orders/{order_uuid}/cancel/` | Customer full-order pre-dispatch cancellation releasing reserved stock | Customer (`customer.orders.view`) |
+| `POST` | `/api/v1/orders/sub-orders/{vendor_order_uuid}/cancel/` | Customer single sub-order pre-dispatch cancellation | Customer (`customer.orders.view`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/orders/{vendor_order_uuid}/cancel/` | Vendor pre-dispatch sub-order cancellation | Vendor RBAC (`vendor.orders.manage`) |
+| `POST` | `/api/v1/orders/sub-orders/{vendor_order_uuid}/returns/` | Customer submit partial/full `ReturnRequest` for delivered sub-order | Customer (`customer.orders.view`) |
+| `GET` | `/api/v1/returns/` | List customer return requests (`?status=`) | Customer (`customer.orders.view`) |
+| `GET` | `/api/v1/returns/{return_uuid}/` | Retrieve customer return request detail & status history | Customer (`customer.orders.view`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/returns/` | List vendor return requests (`?status=`) | Vendor RBAC (`vendor.returns.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/returns/{return_uuid}/` | Retrieve vendor return request detail | Vendor RBAC (`vendor.returns.manage`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/returns/{return_uuid}/decision/` | Approve or reject customer return request | Vendor RBAC (`vendor.returns.manage`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/returns/{return_uuid}/receive/` | Mark approved return received and restock inventory (`restock_on_receive`) | Vendor RBAC (`vendor.returns.manage`) |
 
 #### 14. Administration (`/api/v1/admin/` + Django Admin)
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
+| `GET` | `/api/v1/admin/orders/` | List all parent & vendor sub-orders (`?status=`, `?payment_status=`) | Admin RBAC (`platform.orders.view`) |
+| `GET` | `/api/v1/admin/orders/{order_uuid}/` | Retrieve full order detail for platform admin monitoring | Admin RBAC (`platform.orders.view`) |
+| `POST` | `/api/v1/admin/orders/sub-orders/{vendor_order_uuid}/cancel/` | Platform-admin pre-dispatch sub-order cancellation override | Admin RBAC (`platform.orders.manage`) |
+| `GET` | `/api/v1/admin/returns/` | List all customer return requests across vendors | Admin RBAC (`platform.orders.view`) |
+| `GET` | `/api/v1/admin/returns/{return_uuid}/` | Retrieve single return request for admin oversight | Admin RBAC (`platform.orders.view`) |
+| `POST` | `/api/v1/admin/returns/{return_uuid}/decision/` | Admin return approval/rejection override | Admin RBAC (`platform.orders.manage`) |
+| `GET` | `/api/v1/admin/refunds/` | List simulated `RefundRecord` history | Admin RBAC (`platform.finance.view`) |
+| `POST` | `/api/v1/admin/orders/sub-orders/{vendor_order_uuid}/refunds/` | Issue idempotent simulated full or partial refund | Admin RBAC (`platform.orders.manage`) |
 | `GET` | `/api/v1/admin/vendor-applications/` | List onboarding applications (`?status=`) | Admin RBAC (`platform.vendors.review`) |
 | `GET` | `/api/v1/admin/vendor-applications/{uuid}/` | Retrieve full application, docs & history | Admin RBAC (`platform.vendors.review`) |
 | `POST` | `/api/v1/admin/vendor-applications/{uuid}/review/` | Move `SUBMITTED` -> `UNDER_REVIEW` | Admin RBAC (`platform.vendors.review`) |

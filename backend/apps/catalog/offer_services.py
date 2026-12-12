@@ -698,6 +698,56 @@ def commit_reserved_inventory(items, *, actor=None, reference_type="", reference
         return inventories
 
 
+def restock_returned_inventory(items, *, actor=None, reference_type="", reference_id=""):
+    """Atomically return committed units back to Inventory on hand after return receipt."""
+    if not items:
+        return []
+
+    aggregated = {}
+    for entry in items:
+        oid = int(entry["vendor_offer_id"])
+        qty = int(entry["quantity"])
+        if qty <= 0:
+            raise CatalogServiceError(
+                "Restock quantity must be positive.", code="invalid_quantity", status_code=400
+            )
+        aggregated[oid] = aggregated.get(oid, 0) + qty
+
+    sorted_offer_ids = sorted(aggregated.keys())
+    with transaction.atomic():
+        inventories = list(
+            Inventory.objects.select_for_update(of=("self",))
+            .filter(vendor_offer_id__in=sorted_offer_ids)
+            .order_by("id")
+        )
+        inv_by_offer = {inv.vendor_offer_id: inv for inv in inventories}
+        movements = []
+        for oid in sorted_offer_ids:
+            inv = inv_by_offer.get(oid)
+            if inv is None:
+                continue
+            qty = aggregated[oid]
+            inv.quantity_on_hand += qty
+            inv.save(update_fields=["quantity_on_hand", "updated_at"])
+            movements.append(
+                StockMovement(
+                    inventory=inv,
+                    vendor=inv.vendor,
+                    movement_type=StockMovementType.RETURN_RESTOCK,
+                    quantity_delta=qty,
+                    quantity_after_on_hand=inv.quantity_on_hand,
+                    quantity_after_reserved=inv.quantity_reserved,
+                    reference_type=reference_type,
+                    reference_id=str(reference_id),
+                    actor=actor,
+                    note="Returned item restocked",
+                )
+            )
+        if movements:
+            StockMovement.objects.bulk_create(movements)
+        return inventories
+
+
 def moderate_vendor_offer(*, admin_user, offer_uuid, action, reason="", request=None):
     """Platform-admin moderation for vendor offers (approve, suspend, reactivate)."""
     cleaned_reason = (reason or "").strip()

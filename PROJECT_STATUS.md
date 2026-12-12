@@ -1,8 +1,8 @@
 # ClickBuy — Project Status
 
 - **Execution Track:** **Track 1 — Complete Backend Development** (`Backend First → Frontend Second → Final Integration and Production`)
-- **Current Focus:** **Phases 0, 1, 2 & 3** backend complete and verified — next milestone is **Engineering Phase 4 (Order Management Backend)** (`Order`, `VendorOrder`, `OrderItem`, `OrderStatusHistory`, `PaymentAttempt`, `Shipment`, `ShipmentEvent`, cancellations, returns/refunds); full frontend remains deferred to Track 2
-- **GitHub Baseline:** Preserves published baseline commits `ec56ee3`, `ce12d56`, and `d83569d` on `origin/main`
+- **Current Focus:** **Phases 0, 1, 2, 3 & 4** backend complete and verified — next milestone is **Engineering Phase 5 (Vendor Portal & Platform Administration Backend)** (analytics, operational/financial summaries & remaining portal/admin endpoints); full frontend remains deferred to Track 2
+- **GitHub Baseline:** Preserves published baseline commits `ec56ee3`, `ce12d56`, and `d83569d` on `origin/main` (plus subsequent Phases 2–3 commits)
 - **Last Updated:** 2026-12-12
 
 *(See [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) for the authoritative Seven-Phase Engineering Roadmap and 3-track execution strategy.)*
@@ -17,7 +17,7 @@
 | **1 — Backend Foundation** | Complete | Complete *(Auth, RBAC, Profiles, Addresses, Preferences, Onboarding, Vendor Members/Governance, `R-08`, `AuditLog`)* | Deferred to Track 2 *(skeleton operational)* | **Complete (Backend)** |
 | **2 — Catalogue Management** | Complete | Complete *(Taxonomy, Attributes, Canonical Products, Variants, Media, Offers, Inventory, StockMovement, Low-Stock Alerts, Offer Moderation & Public Search/Filters)* | Deferred to Track 2 | **Complete (Backend)** |
 | **3 — Customer Experience** | Complete | Complete *(Accounts, Addresses, Preferences, Multi-Vendor Guest/Auth Cart, Idempotent Login/Register Merge, Auth-Only Checkout Validation, Idempotent Execution & Phase 4 Order Boundary)* | Deferred to Track 2 | **Complete (Backend)** |
-| **4 — Order Management** | Drafted | Not started *(gated on `P-05`, `P-06`, `P-07`)* | Deferred to Track 2 | **Not started** |
+| **4 — Order Management** | Complete | Complete *(Parent `Order`, per-vendor `VendorOrder`, immutable `OrderItem` & `OrderStatusHistory`, `PaymentAttempt` retries, `VendorShippingProfile`, `Shipment` & immutable `ShipmentEvent`, cancellations with stock release, partial/full `ReturnRequest` + restock, simulated idempotent `RefundRecord`s & configurable `P-01`/`P-05`–`P-07` policy hooks)* | Deferred to Track 2 | **Complete (Backend)** |
 | **5 — Vendor Portal & Admin** | Drafted | Partial *(onboarding review + audit/vendor APIs)* | Deferred to Track 2 | **Partial** |
 | **6 — Production Preparation** | Drafted | Partial *(`prod.py` guards only)* | Deferred to Track 2 | **Not started** |
 

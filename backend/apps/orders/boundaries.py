@@ -97,7 +97,10 @@ def dispatch_phase4_order_creation(submission):
     """
     Phase 3 -> Phase 4 integration seam invoked inside the atomic checkout transaction.
 
-    In Engineering Phase 4, this boundary persists `Order`, `VendorOrder`, `OrderItem`,
-    `OrderStatusHistory`, and `PaymentAttempt` using the validated ParentOrderContract.
+    Persists `Order`, `VendorOrder`, `OrderItem`, `OrderStatusHistory`, and `PaymentAttempt`
+    idempotently using the validated ParentOrderContract.
     """
-    return build_parent_order_contract(submission)
+    from .order_services import convert_checkout_to_orders
+
+    order, _created = convert_checkout_to_orders(submission, actor=submission.user)
+    return order

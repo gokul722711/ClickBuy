@@ -36,10 +36,13 @@ class CheckoutExecuteSerializer(serializers.Serializer):
 class CheckoutSubmissionSerializer(serializers.ModelSerializer):
     """Authoritative response representation of a CheckoutSubmission."""
 
+    order_public_id = serializers.SerializerMethodField()
+
     class Meta:
         model = CheckoutSubmission
         fields = (
             "public_id",
+            "order_public_id",
             "order_reference",
             "status",
             "currency",
@@ -56,3 +59,9 @@ class CheckoutSubmissionSerializer(serializers.ModelSerializer):
             "created_at",
         )
         read_only_fields = fields
+
+    def get_order_public_id(self, obj):
+        try:
+            return str(obj.order.public_id)
+        except CheckoutSubmission.order.RelatedObjectDoesNotExist:
+            return None
