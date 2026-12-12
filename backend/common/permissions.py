@@ -102,13 +102,30 @@ def has_vendor_permission(user, vendor_or_uuid, permission_code):
 
 def resolve_vendor_context(request):
     """
-    Resolve and revalidate the active vendor context from the server-side session.
+    Resolve and revalidate the active vendor context for a protected vendor request (R-08).
 
-    If the client also passes an X-Vendor-ID header, it must match the validated
-    session vendor UUID; stale or unauthorized session contexts are cleared.
+    Multi-tab safety (R-08): when the caller supplies an explicit request-scoped vendor
+    identifier (X-Vendor-ID header or route 'vendor_uuid' kwarg), validate it directly
+    against active VendorMembership and approved Vendor records without requiring the
+    browser-shared session PORTAL_SESSION_KEY to stay fixed on 'vendor'. When absent,
+    fall back to the stored session portal context for backward compatibility.
     """
     if not _is_active_user(getattr(request, "user", None)):
         return None
+
+    resolver_kwargs = getattr(getattr(request, "resolver_match", None), "kwargs", {}) or {}
+    route_vendor_id = resolver_kwargs.get("vendor_uuid")
+    header_vendor_id = request.headers.get("X-Vendor-ID")
+
+    explicit_vendor_id = route_vendor_id or (header_vendor_id.strip() if header_vendor_id else None)
+    if explicit_vendor_id:
+        if (
+            route_vendor_id
+            and header_vendor_id
+            and str(route_vendor_id) != str(header_vendor_id).strip()
+        ):
+            return None
+        return get_active_vendor_membership(request.user, explicit_vendor_id)
 
     raw_context = request.session.get(PORTAL_SESSION_KEY)
     if not isinstance(raw_context, dict) or raw_context.get("portal") != PortalType.VENDOR:
@@ -117,10 +134,6 @@ def resolve_vendor_context(request):
     vendor_public_id = raw_context.get("vendor_public_id")
     if not vendor_public_id:
         clear_portal_session(request)
-        return None
-
-    header_vendor_id = request.headers.get("X-Vendor-ID")
-    if header_vendor_id and str(header_vendor_id).strip() != str(vendor_public_id):
         return None
 
     membership = get_active_vendor_membership(request.user, vendor_public_id)

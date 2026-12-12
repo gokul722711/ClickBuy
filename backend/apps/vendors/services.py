@@ -8,7 +8,8 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.text import slugify
 
-from apps.accounts.models import RBACScope, Role
+from apps.accounts.models import RBACScope, Role, User
+from common.audit import record_audit_log
 
 from .models import (
     ApplicationStatus,
@@ -568,6 +569,15 @@ def approve_vendor_application(*, admin_user, application_uuid, review_notes="")
                 name=application.store_name or application.legal_name,
                 slug=_generate_unique_vendor_slug(application),
                 status=VendorStatus.APPROVED,
+                legal_name=application.legal_name,
+                business_email=application.business_email,
+                business_phone=application.business_phone,
+                country=application.country,
+                state=application.state,
+                city=application.city,
+                address_line=application.address_line,
+                postal_code=application.postal_code,
+                description=application.business_description,
             )
         elif vendor.status != VendorStatus.APPROVED:
             vendor.status = VendorStatus.APPROVED
@@ -711,3 +721,284 @@ def reject_vendor_application(*, admin_user, application_uuid, rejection_reason,
         ),
     )
     return get_admin_application(application.public_id)
+
+
+VENDOR_PROFILE_MUTABLE_FIELDS = (
+    "name",
+    "legal_name",
+    "business_email",
+    "business_phone",
+    "country",
+    "state",
+    "city",
+    "address_line",
+    "postal_code",
+    "description",
+)
+
+
+def update_vendor_profile(*, vendor, actor, data, request=None):
+    """Update an approved vendor organization's business profile with audit logging."""
+    updated = []
+    for field in VENDOR_PROFILE_MUTABLE_FIELDS:
+        if field in data:
+            setattr(vendor, field, data[field])
+            updated.append(field)
+
+    if updated:
+        with transaction.atomic():
+            vendor.save(update_fields=[*updated, "updated_at"])
+            record_audit_log(
+                actor=actor,
+                action="vendor.profile_updated",
+                target_type="vendor",
+                target_id=vendor.public_id,
+                changes={"updated_fields": updated},
+                request=request,
+            )
+    return vendor
+
+
+def list_vendor_members(vendor):
+    """List memberships strictly belonging to the given vendor."""
+    return (
+        VendorMembership.objects.select_related("user", "role", "invited_by")
+        .filter(vendor=vendor)
+        .order_by("created_at", "id")
+    )
+
+
+def _ensure_another_active_owner_exists(vendor, excluding_membership):
+    has_other_owner = (
+        VendorMembership.objects.filter(
+            vendor=vendor,
+            status=MembershipStatus.ACTIVE,
+            role__code="vendor_owner",
+            role__scope=RBACScope.VENDOR,
+        )
+        .exclude(pk=excluding_membership.pk)
+        .exists()
+    )
+    if not has_other_owner:
+        raise VendorServiceError(
+            "Vendor organization must retain at least one active vendor_owner.",
+            code="last_owner_protected",
+            status_code=400,
+        )
+
+
+def add_vendor_member(*, vendor, actor, email, role_code, request=None):
+    """Add an existing user to the vendor organization with a vendor-scoped RBAC role."""
+    normalized_email = User.objects.normalize_email(email)
+    target_user = User.objects.filter(email=normalized_email, is_active=True).first()
+    if target_user is None:
+        raise VendorServiceError(
+            "No active ClickBuy user exists with that email address.",
+            code="user_not_found",
+            status_code=404,
+        )
+
+    role = Role.objects.filter(code=role_code, scope=RBACScope.VENDOR, is_active=True).first()
+    if role is None:
+        raise VendorServiceError(
+            f"Invalid vendor role '{role_code}'.",
+            code="invalid_vendor_role",
+            status_code=400,
+        )
+
+    if VendorMembership.objects.filter(user=target_user, vendor=vendor).exists():
+        raise VendorServiceError(
+            "User is already a member of this vendor organization.",
+            code="membership_exists",
+            status_code=409,
+        )
+
+    has_other = VendorMembership.objects.filter(user=target_user).exists()
+    with transaction.atomic():
+        membership = VendorMembership.objects.create(
+            user=target_user,
+            vendor=vendor,
+            role=role,
+            status=MembershipStatus.ACTIVE,
+            is_default=not has_other,
+            invited_by=actor,
+        )
+        record_audit_log(
+            actor=actor,
+            action="vendor.member_added",
+            target_type="vendor",
+            target_id=vendor.public_id,
+            changes={"member_email": target_user.email, "role_code": role.code},
+            request=request,
+        )
+    return VendorMembership.objects.select_related("user", "role", "invited_by").get(
+        pk=membership.pk
+    )
+
+
+def update_vendor_member(
+    *, vendor, actor, membership_uuid, role_code=None, member_status=None, request=None
+):
+    """Update a vendor team member's role or status while protecting last vendor_owner."""
+    with transaction.atomic():
+        membership = (
+            VendorMembership.objects.select_for_update(of=("self",))
+            .select_related("user", "role", "invited_by")
+            .filter(vendor=vendor, public_id=membership_uuid)
+            .first()
+        )
+        if membership is None:
+            raise VendorServiceError(
+                "Vendor membership not found.",
+                code="membership_not_found",
+                status_code=404,
+            )
+
+        was_active_owner = (
+            membership.status == MembershipStatus.ACTIVE
+            and membership.role.code == "vendor_owner"
+        )
+        updated = []
+        if role_code is not None:
+            role = Role.objects.filter(
+                code=role_code, scope=RBACScope.VENDOR, is_active=True
+            ).first()
+            if role is None:
+                raise VendorServiceError(
+                    f"Invalid vendor role '{role_code}'.",
+                    code="invalid_vendor_role",
+                    status_code=400,
+                )
+            if was_active_owner and role.code != "vendor_owner":
+                _ensure_another_active_owner_exists(vendor, membership)
+            membership.role = role
+            updated.append("role")
+
+        if member_status is not None:
+            if was_active_owner and member_status != MembershipStatus.ACTIVE:
+                _ensure_another_active_owner_exists(vendor, membership)
+            membership.status = member_status
+            updated.append("status")
+
+        if updated:
+            membership.save(update_fields=[*updated, "updated_at"])
+            record_audit_log(
+                actor=actor,
+                action="vendor.member_updated",
+                target_type="vendor",
+                target_id=vendor.public_id,
+                changes={
+                    "membership_public_id": str(membership.public_id),
+                    "role_code": membership.role.code,
+                    "status": membership.status,
+                },
+                request=request,
+            )
+    return VendorMembership.objects.select_related("user", "role", "invited_by").get(
+        pk=membership.pk
+    )
+
+
+def remove_vendor_member(*, vendor, actor, membership_uuid, request=None):
+    """Remove a vendor team member while preventing removal of the sole active owner."""
+    with transaction.atomic():
+        membership = (
+            VendorMembership.objects.select_for_update(of=("self",))
+            .select_related("user", "role")
+            .filter(vendor=vendor, public_id=membership_uuid)
+            .first()
+        )
+        if membership is None:
+            raise VendorServiceError(
+                "Vendor membership not found.",
+                code="membership_not_found",
+                status_code=404,
+            )
+        if (
+            membership.status == MembershipStatus.ACTIVE
+            and membership.role.code == "vendor_owner"
+        ):
+            _ensure_another_active_owner_exists(vendor, membership)
+
+        removed_email = membership.user.email
+        removed_role = membership.role.code
+        membership.delete()
+        record_audit_log(
+            actor=actor,
+            action="vendor.member_removed",
+            target_type="vendor",
+            target_id=vendor.public_id,
+            changes={"member_email": removed_email, "role_code": removed_role},
+            request=request,
+        )
+
+
+def list_admin_vendors(status_filter=None):
+    """List vendors for platform administrator governance."""
+    qs = Vendor.objects.all().order_by("name")
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    return qs
+
+
+def get_admin_vendor(vendor_uuid):
+    """Retrieve one vendor by public UUID."""
+    return Vendor.objects.filter(public_id=vendor_uuid).first()
+
+
+def suspend_vendor(*, admin_user, vendor_uuid, reason, request=None):
+    """Suspend an approved vendor organization with required audit reason."""
+    cleaned_reason = (reason or "").strip()
+    if not cleaned_reason:
+        raise VendorServiceError(
+            "A suspension reason is required.",
+            code="suspension_reason_required",
+            status_code=400,
+            field="reason",
+        )
+    with transaction.atomic():
+        vendor = Vendor.objects.select_for_update().filter(public_id=vendor_uuid).first()
+        if vendor is None:
+            raise VendorServiceError("Vendor not found.", code="vendor_not_found", status_code=404)
+        if vendor.status != VendorStatus.APPROVED:
+            raise VendorServiceError(
+                f"Only approved vendors can be suspended (current: '{vendor.status}').",
+                code="invalid_vendor_status",
+                status_code=400,
+            )
+        vendor.status = VendorStatus.SUSPENDED
+        vendor.save(update_fields=["status", "updated_at"])
+        record_audit_log(
+            actor=admin_user,
+            action="vendor.suspended",
+            target_type="vendor",
+            target_id=vendor.public_id,
+            changes={"reason": cleaned_reason},
+            request=request,
+        )
+    return vendor
+
+
+def reactivate_vendor(*, admin_user, vendor_uuid, note="", request=None):
+    """Reactivate a suspended vendor organization back to APPROVED."""
+    with transaction.atomic():
+        vendor = Vendor.objects.select_for_update().filter(public_id=vendor_uuid).first()
+        if vendor is None:
+            raise VendorServiceError("Vendor not found.", code="vendor_not_found", status_code=404)
+        if vendor.status != VendorStatus.SUSPENDED:
+            raise VendorServiceError(
+                f"Only suspended vendors can be reactivated (current: '{vendor.status}').",
+                code="invalid_vendor_status",
+                status_code=400,
+            )
+        vendor.status = VendorStatus.APPROVED
+        vendor.save(update_fields=["status", "updated_at"])
+        record_audit_log(
+            actor=admin_user,
+            action="vendor.reactivated",
+            target_type="vendor",
+            target_id=vendor.public_id,
+            changes={"note": (note or "").strip()},
+            request=request,
+        )
+    return vendor

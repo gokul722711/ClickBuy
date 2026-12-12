@@ -266,6 +266,11 @@ class VendorOnboardingWorkflowTests(TestCase):
         doc1_obj = VendorApplicationDocument.objects.get(public_id=doc1_data["public_id"])
         self.assertNotIn("secret_doc", os.path.basename(doc1_obj.file.name))
         self.assertTrue(doc1_obj.file.name.startswith(f"vendor-applications/{app_uuid}/"))
+        self.assertTrue(
+            os.path.abspath(doc1_obj.file.path).startswith(
+                os.path.abspath(self.temp_private_dir) + os.sep
+            )
+        )
 
         # Replacement upload preserves v1 as superseded and increments version to v2
         ok_replace = client.post(

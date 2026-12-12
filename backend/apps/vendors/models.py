@@ -72,7 +72,7 @@ class DocumentReviewStatus(models.TextChoices):
 
 
 class Vendor(PublicUUIDModel, TimeStampedModel):
-    """Minimal vendor organization identity anchored by public UUID and unique slug."""
+    """Vendor organization identity anchored by public UUID and unique slug."""
 
     name = models.CharField(max_length=200)
     slug = models.SlugField(max_length=200, unique=True)
@@ -82,6 +82,15 @@ class Vendor(PublicUUIDModel, TimeStampedModel):
         default=VendorStatus.PENDING,
         db_index=True,
     )
+    legal_name = models.CharField(max_length=200, blank=True, default="")
+    business_email = models.EmailField(max_length=254, blank=True, default="")
+    business_phone = models.CharField(max_length=32, blank=True, default="")
+    country = models.CharField(max_length=100, blank=True, default="India")
+    state = models.CharField(max_length=100, blank=True, default="")
+    city = models.CharField(max_length=100, blank=True, default="")
+    address_line = models.TextField(blank=True, default="")
+    postal_code = models.CharField(max_length=32, blank=True, default="")
+    description = models.TextField(blank=True, default="")
 
     class Meta:
         db_table = "vendors_vendor"

@@ -6,15 +6,76 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.files.storage import storages
+from django.core.files.storage import Storage, storages
 from PIL import Image, UnidentifiedImageError
 
 SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
+class PrivateMediaStorageProxy(Storage):
+    """Dynamic Storage proxy resolving ``storages['private']`` on each operation."""
+
+    def _get_backend(self):
+        return storages["private"]
+
+    def open(self, name, mode="rb"):
+        return self._get_backend().open(name, mode=mode)
+
+    def _open(self, name, mode="rb"):
+        return self._get_backend()._open(name, mode=mode)
+
+    def save(self, name, content, max_length=None):
+        return self._get_backend().save(name, content, max_length=max_length)
+
+    def _save(self, name, content):
+        return self._get_backend()._save(name, content)
+
+    def delete(self, name):
+        return self._get_backend().delete(name)
+
+    def exists(self, name):
+        return self._get_backend().exists(name)
+
+    def listdir(self, path):
+        return self._get_backend().listdir(path)
+
+    def size(self, name):
+        return self._get_backend().size(name)
+
+    def url(self, name):
+        return self._get_backend().url(name)
+
+    def path(self, name):
+        return self._get_backend().path(name)
+
+    def get_valid_name(self, name):
+        return self._get_backend().get_valid_name(name)
+
+    def get_available_name(self, name, max_length=None):
+        return self._get_backend().get_available_name(name, max_length=max_length)
+
+    def generate_filename(self, filename):
+        return self._get_backend().generate_filename(filename)
+
+    def get_accessed_time(self, name):
+        return self._get_backend().get_accessed_time(name)
+
+    def get_created_time(self, name):
+        return self._get_backend().get_created_time(name)
+
+    def get_modified_time(self, name):
+        return self._get_backend().get_modified_time(name)
+
+    def __getattr__(self, name):
+        return getattr(self._get_backend(), name)
+
+
+_private_storage_proxy = PrivateMediaStorageProxy()
+
+
 def get_private_storage():
-    """Return Django's configured private storage backend (never public MEDIA_URL)."""
-    return storages["private"]
+    """Return a dynamic proxy to Django's configured private storage backend."""
+    return _private_storage_proxy
 
 
 def vendor_document_upload_path(instance, filename):

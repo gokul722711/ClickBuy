@@ -49,6 +49,7 @@ DJANGO_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.postgres",
 ]
 
 THIRD_PARTY_APPS = [
@@ -122,6 +123,9 @@ USE_I18N = True
 USE_TZ = True
 CLICKBUY_DEFAULT_COUNTRY = os.environ.get("CLICKBUY_DEFAULT_COUNTRY", "IN")
 CLICKBUY_DEFAULT_CURRENCY = os.environ.get("CLICKBUY_DEFAULT_CURRENCY", "INR")
+CLICKBUY_SUPPORTED_CURRENCIES = [("INR", "Indian Rupee")]
+CLICKBUY_SUPPORTED_COUNTRIES = [("IN", "India")]
+CLICKBUY_SUPPORTED_TIME_ZONES = ["Asia/Kolkata", "UTC"]
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
