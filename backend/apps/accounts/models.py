@@ -5,6 +5,7 @@ from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 
@@ -184,3 +185,68 @@ class UserRole(PublicUUIDModel, TimeStampedModel):
 
     def __str__(self):
         return f"{self.user.email} -> {self.role.code}"
+
+
+class UserPreference(PublicUUIDModel, TimeStampedModel):
+    """Independent regional & language preferences per user (PRD Section 12, D-11)."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="preference",
+    )
+    language = models.CharField(max_length=16, default=settings.LANGUAGE_CODE)
+    currency = models.CharField(max_length=8, default=settings.CLICKBUY_DEFAULT_CURRENCY)
+    country = models.CharField(max_length=8, default=settings.CLICKBUY_DEFAULT_COUNTRY)
+    time_zone = models.CharField(max_length=64, default=settings.TIME_ZONE)
+    tax_jurisdiction = models.CharField(max_length=32, default=settings.CLICKBUY_DEFAULT_COUNTRY)
+
+    class Meta:
+        db_table = "accounts_user_preference"
+
+    def __str__(self):
+        return f"Preferences({self.user.email}: {self.language}/{self.currency}/{self.country})"
+
+
+class Address(PublicUUIDModel, TimeStampedModel):
+    """Customer-owned delivery or billing address scoped strictly to its owner."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="addresses",
+    )
+    label = models.CharField(max_length=60, blank=True, default="Home")
+    recipient_name = models.CharField(max_length=150)
+    phone_number = models.CharField(max_length=32)
+    line1 = models.CharField(max_length=255)
+    line2 = models.CharField(max_length=255, blank=True)
+    landmark = models.CharField(max_length=150, blank=True)
+    city = models.CharField(max_length=100)
+    state = models.CharField(max_length=100)
+    postal_code = models.CharField(max_length=32)
+    country = models.CharField(max_length=8, default=settings.CLICKBUY_DEFAULT_COUNTRY)
+    is_default_shipping = models.BooleanField(default=False)
+    is_default_billing = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "accounts_address"
+        ordering = ["-is_default_shipping", "-updated_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=Q(is_default_shipping=True),
+                name="uq_accounts_addr_default_ship",
+            ),
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=Q(is_default_billing=True),
+                name="uq_accounts_addr_default_bill",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "is_default_shipping"], name="ix_accounts_addr_user_ship"),
+        ]
+
+    def __str__(self):
+        return f"{self.recipient_name} — {self.city} ({self.postal_code})"

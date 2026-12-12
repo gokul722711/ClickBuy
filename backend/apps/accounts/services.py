@@ -1,16 +1,17 @@
 """Business services for customer registration, login, email verification, and password reset."""
 
 from django.conf import settings
-from django.contrib.auth import get_user_model, login, logout
+from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from common.audit import record_audit_log
 from common.permissions import clear_portal_session
 
-from .models import CustomerProfile, RBACScope, Role, UserRole
-from .selectors import get_customer_auth_context, get_user_by_email
+from .models import Address, CustomerProfile, Permission, RBACScope, Role, UserPreference, UserRole
+from .selectors import get_customer_auth_context, get_user_address, get_user_by_email
 from .tokens import (
     decode_user_from_uid,
     email_verification_token_generator,
@@ -77,20 +78,24 @@ def _create_customer_records(email, password, full_name, phone_number):
     return user
 
 
-def register_customer(*, email, password, full_name, phone_number=""):
-    """Register a customer account, assign registered_customer role, and send verification email."""
+def register_customer(*, email, password, full_name, phone_number="", request=None):
+    """Register a customer account, assign role, merge any guest cart, and send email."""
     user = _create_customer_records(
         email=email,
         password=password,
         full_name=full_name,
         phone_number=phone_number,
     )
+    if request is not None and hasattr(request, "session"):
+        from apps.cart.services import merge_guest_cart_into_user_cart
+
+        merge_guest_cart_into_user_cart(request=request, user=user)
     send_verification_email(user)
     return get_customer_auth_context(user)
 
 
 def authenticate_customer_session(request, *, email, password):
-    """Authenticate an email/password pair and start a Django session."""
+    """Authenticate an email/password pair, start session, and merge any guest cart."""
     user = get_user_by_email(email)
     if user is None:
         # Constant-time mitigation when email is unknown
@@ -115,7 +120,18 @@ def authenticate_customer_session(request, *, email, password):
             status_code=403,
         )
 
+    from apps.cart.selectors import GUEST_CART_SESSION_KEY
+    from apps.cart.services import merge_guest_cart_into_user_cart
+
+    pre_login_guest_token = (
+        request.session.get(GUEST_CART_SESSION_KEY) if hasattr(request, "session") else None
+    )
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    merge_guest_cart_into_user_cart(
+        request=request,
+        user=user,
+        guest_token=pre_login_guest_token,
+    )
     return get_customer_auth_context(user)
 
 
@@ -228,3 +244,222 @@ def reset_password_with_token(*, uid, token, new_password):
     with transaction.atomic():
         user.set_password(new_password)
         user.save(update_fields=["password", "updated_at"])
+
+
+def change_authenticated_password(*, request, user, current_password, new_password):
+    """Verify current password, set new password, keep active session valid, and audit."""
+    if not user.check_password(current_password):
+        raise AccountServiceError(
+            "Current password is incorrect.",
+            code="invalid_current_password",
+            status_code=400,
+            field="current_password",
+        )
+
+    with transaction.atomic():
+        user.set_password(new_password)
+        user.save(update_fields=["password", "updated_at"])
+        record_audit_log(
+            actor=user,
+            action="auth.password_changed",
+            target_type="user",
+            target_id=user.public_id,
+            request=request,
+        )
+
+    update_session_auth_hash(request, user)
+
+
+def update_customer_profile(*, user, full_name=None, phone_number=None):
+    """Update authenticated user's display name and CustomerProfile phone number."""
+    with transaction.atomic():
+        if full_name is not None:
+            user.full_name = full_name.strip()
+            user.save(update_fields=["full_name", "updated_at"])
+
+        profile, _ = CustomerProfile.objects.get_or_create(user=user)
+        if phone_number is not None:
+            profile.phone_number = phone_number.strip()
+            profile.save(update_fields=["phone_number", "updated_at"])
+
+    return get_customer_auth_context(user)
+
+
+def get_or_create_user_preference(user):
+    """Return user's persisted regional/language preference record."""
+    preference, _ = UserPreference.objects.get_or_create(user=user)
+    return preference
+
+
+def update_user_preference(*, user, **data):
+    """Update independent regional/language preferences for the authenticated user."""
+    allowed = {"language", "currency", "country", "time_zone", "tax_jurisdiction"}
+    with transaction.atomic():
+        preference, _ = UserPreference.objects.select_for_update().get_or_create(user=user)
+        updated = []
+        for field in allowed:
+            if field in data:
+                setattr(preference, field, data[field])
+                updated.append(field)
+        if updated:
+            preference.save(update_fields=[*updated, "updated_at"])
+    return preference
+
+
+def create_user_address(*, user, **data):
+    """Create a delivery/billing address and enforce per-user single default constraints."""
+    with transaction.atomic():
+        if data.get("is_default_shipping"):
+            Address.objects.filter(user=user, is_default_shipping=True).update(
+                is_default_shipping=False
+            )
+        if data.get("is_default_billing"):
+            Address.objects.filter(user=user, is_default_billing=True).update(
+                is_default_billing=False
+            )
+        return Address.objects.create(user=user, **data)
+
+
+def update_user_address(*, user, address_uuid, **data):
+    """Update a user-owned address safely preserving default address uniqueness."""
+    with transaction.atomic():
+        address = Address.objects.select_for_update().filter(
+            user=user, public_id=address_uuid
+        ).first()
+        if address is None:
+            raise AccountServiceError(
+                "Address not found.",
+                code="address_not_found",
+                status_code=404,
+            )
+
+        if data.get("is_default_shipping"):
+            Address.objects.filter(user=user, is_default_shipping=True).exclude(
+                pk=address.pk
+            ).update(is_default_shipping=False)
+        if data.get("is_default_billing"):
+            Address.objects.filter(user=user, is_default_billing=True).exclude(
+                pk=address.pk
+            ).update(is_default_billing=False)
+
+        updated = []
+        for field, value in data.items():
+            setattr(address, field, value)
+            updated.append(field)
+        if updated:
+            address.save(update_fields=[*updated, "updated_at"])
+        return address
+
+
+def delete_user_address(*, user, address_uuid):
+    """Delete an address strictly owned by the given user."""
+    address = get_user_address(user, address_uuid)
+    if address is None:
+        raise AccountServiceError(
+            "Address not found.",
+            code="address_not_found",
+            status_code=404,
+        )
+    address.delete()
+
+
+def _resolve_scoped_permissions(scope, permission_codes):
+    """Verify all requested permission codes exist and match the target role scope."""
+    if not permission_codes:
+        return []
+    perms = list(Permission.objects.filter(code__in=permission_codes))
+    found_codes = {p.code for p in perms}
+    missing = sorted(set(permission_codes) - found_codes)
+    if missing:
+        raise AccountServiceError(
+            f"Unknown permission codes: {', '.join(missing)}.",
+            code="invalid_permissions",
+            status_code=400,
+            field="permission_codes",
+        )
+    wrong_scope = [p.code for p in perms if p.scope != scope]
+    if wrong_scope:
+        raise AccountServiceError(
+            f"Permissions do not belong to '{scope}' scope: {', '.join(wrong_scope)}.",
+            code="invalid_permission_scope",
+            status_code=400,
+            field="permission_codes",
+        )
+    return perms
+
+
+def create_rbac_role(
+    *, actor, code, scope, name, description="", permission_codes=None, request=None
+):
+    """Create a configurable RBAC role with scope-validated permissions."""
+    if Role.objects.filter(code=code).exists():
+        raise AccountServiceError(
+            f"Role '{code}' already exists.",
+            code="role_exists",
+            status_code=400,
+            field="code",
+        )
+    perms = _resolve_scoped_permissions(scope, permission_codes or [])
+    with transaction.atomic():
+        role = Role.objects.create(
+            code=code,
+            scope=scope,
+            name=name if isinstance(name, dict) else {"en": str(name)},
+            description=description,
+            is_system=False,
+            is_active=True,
+        )
+        if perms:
+            role.permissions.set(perms)
+        record_audit_log(
+            actor=actor,
+            action="rbac.role_created",
+            target_type="role",
+            target_id=role.public_id,
+            changes={
+                "code": role.code,
+                "scope": role.scope,
+                "permissions": [p.code for p in perms],
+            },
+            request=request,
+        )
+    return Role.objects.prefetch_related("permissions").get(pk=role.pk)
+
+
+def update_rbac_role(*, actor, role_uuid, data, request=None):
+    """Update an existing RBAC role (preserving system role codes/scopes)."""
+    role = Role.objects.prefetch_related("permissions").filter(public_id=role_uuid).first()
+    if role is None:
+        raise AccountServiceError("Role not found.", code="role_not_found", status_code=404)
+
+    if role.is_system and ("code" in data or "scope" in data):
+        raise AccountServiceError(
+            "System role code and scope cannot be modified.",
+            code="system_role_immutable",
+            status_code=400,
+        )
+
+    target_scope = data.get("scope", role.scope)
+    perms = None
+    if "permission_codes" in data:
+        perms = _resolve_scoped_permissions(target_scope, data["permission_codes"])
+
+    with transaction.atomic():
+        updated = []
+        for field in ("name", "description", "is_active", "code", "scope"):
+            if field in data:
+                setattr(role, field, data[field])
+                updated.append(field)
+        if updated:
+            role.save(update_fields=[*updated, "updated_at"])
+        if perms is not None:
+            role.permissions.set(perms)
+        record_audit_log(
+            actor=actor,
+            action="rbac.role_updated",
+            target_type="role",
+            target_id=role.public_id,
+            changes={"updated": updated, "permission_codes": data.get("permission_codes")},
+            request=request,
+        )
+    return Role.objects.prefetch_related("permissions").get(pk=role.pk)

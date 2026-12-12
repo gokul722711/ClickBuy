@@ -22,11 +22,13 @@ from .serializers import (
     EmailVerificationConfirmSerializer,
     EmailVerificationSendSerializer,
     ForgotPasswordSerializer,
+    PasswordChangeSerializer,
     ResetPasswordSerializer,
 )
 from .services import (
     AccountServiceError,
     authenticate_customer_session,
+    change_authenticated_password,
     confirm_email_verification,
     logout_session,
     register_customer,
@@ -73,7 +75,7 @@ class CustomerRegisterView(APIView):
         serializer = CustomerRegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            user = register_customer(**serializer.validated_data)
+            user = register_customer(request=request, **serializer.validated_data)
         except AccountServiceError as exc:
             return _service_error_response(exc)
 
@@ -225,5 +227,28 @@ class ResetPasswordView(APIView):
 
         return Response(
             {"detail": "Password has been reset successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class PasswordChangeView(APIView):
+    """Change password for the authenticated user while keeping the active session valid."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = PasswordChangeSerializer(data=request.data, context={"user": request.user})
+        serializer.is_valid(raise_exception=True)
+        try:
+            change_authenticated_password(
+                request=request,
+                user=request.user,
+                **serializer.validated_data,
+            )
+        except AccountServiceError as exc:
+            return _service_error_response(exc)
+
+        return Response(
+            {"detail": "Password changed successfully."},
             status=status.HTTP_200_OK,
         )

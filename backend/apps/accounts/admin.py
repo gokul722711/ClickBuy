@@ -4,7 +4,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
 from .forms import ClickBuyUserChangeForm, ClickBuyUserCreationForm
-from .models import CustomerProfile, Permission, Role, User, UserRole
+from .models import Address, CustomerProfile, Permission, Role, User, UserPreference, UserRole
 
 
 @admin.register(User)
@@ -110,4 +110,33 @@ class UserRoleAdmin(admin.ModelAdmin):
     list_filter = ("is_active", "role__scope", "role")
     search_fields = ("user__email", "role__code")
     raw_id_fields = ("user", "assigned_by")
+    readonly_fields = ("public_id", "created_at", "updated_at")
+
+
+@admin.register(UserPreference)
+class UserPreferenceAdmin(admin.ModelAdmin):
+    """Admin configuration for independent user regional/language preferences."""
+
+    list_display = ("user", "language", "currency", "country", "time_zone", "updated_at")
+    search_fields = ("user__email",)
+    raw_id_fields = ("user",)
+    readonly_fields = ("public_id", "created_at", "updated_at")
+
+
+@admin.register(Address)
+class AddressAdmin(admin.ModelAdmin):
+    """Admin configuration for customer delivery and billing addresses."""
+
+    list_display = (
+        "user",
+        "label",
+        "recipient_name",
+        "city",
+        "postal_code",
+        "is_default_shipping",
+        "is_default_billing",
+    )
+    list_filter = ("country", "is_default_shipping", "is_default_billing")
+    search_fields = ("user__email", "recipient_name", "city", "postal_code")
+    raw_id_fields = ("user",)
     readonly_fields = ("public_id", "created_at", "updated_at")
