@@ -68,6 +68,7 @@ LOCAL_APPS = [
     "apps.cart.apps.CartConfig",
     "apps.orders.apps.OrdersConfig",
     "apps.shipping.apps.ShippingConfig",
+    "apps.demo_data.apps.DemoDataConfig",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

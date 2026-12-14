@@ -10,6 +10,7 @@ env/
 backend/staticfiles/
 backend/media/
 backend/private_media/
+backend/apps/demo_data/staging/
 *.sqlite3
 .pytest_cache/
 .ruff_cache/
