@@ -50,3 +50,24 @@ class HealthCheckViewTests(SimpleTestCase):
             response.json(),
             {"status": "error", "database": "unavailable", "broker": "connected"},
         )
+
+
+class CorsPreflightHeadersTests(SimpleTestCase):
+    """Verify CORS preflight allows ClickBuy custom R-08 and idempotency headers."""
+
+    def test_options_preflight_allows_vendor_and_idempotency_headers(self):
+        response = self.client.options(
+            "/api/v1/checkout/",
+            HTTP_ORIGIN="http://127.0.0.1:3000",
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="POST",
+            HTTP_ACCESS_CONTROL_REQUEST_HEADERS="content-type,x-csrftoken,idempotency-key,x-vendor-id",
+        )
+        self.assertEqual(response.status_code, 200)
+        allowed = {
+            h.strip().lower()
+            for h in response["Access-Control-Allow-Headers"].split(",")
+            if h.strip()
+        }
+        self.assertIn("x-vendor-id", allowed)
+        self.assertIn("idempotency-key", allowed)
+        self.assertIn("x-csrftoken", allowed)
