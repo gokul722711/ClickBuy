@@ -1,0 +1,93 @@
+:root {
+  color-scheme: light;
+
+  /* Core Brand & Surfaces (Light) */
+  --cb-bg: #ffffff;
+  --cb-surface: #f5f7fa;
+  --cb-surface-elevated: #ffffff;
+  --cb-surface-muted: #edf1f7;
+
+  /* Typography */
+  --cb-text: #172033;
+  --cb-text-secondary: #475569;
+  --cb-text-muted: #64748b;
+
+  /* Brand Accents */
+  --cb-primary: #2563eb;
+  --cb-primary-hover: #1d4ed8;
+  --cb-primary-fg: #ffffff;
+  --cb-primary-soft: #eff6ff;
+
+  --cb-accent: #0f9f8f;
+  --cb-accent-hover: #0b8275;
+  --cb-accent-fg: #ffffff;
+  --cb-accent-text: #0b7468;
+  --cb-accent-soft: #f0fdfa;
+
+  /* Borders & Focus */
+  --cb-border: #e2e8f0;
+  --cb-border-strong: #cbd5e1;
+  --cb-ring: #2563eb;
+
+  /* Semantic Status */
+  --cb-success: #047857;
+  --cb-success-soft: #ecfdf5;
+  --cb-warning: #b45309;
+  --cb-warning-soft: #fffbeb;
+  --cb-danger: #dc2626;
+  --cb-danger-hover: #b91c1c;
+  --cb-danger-fg: #ffffff;
+  --cb-danger-soft: #fef2f2;
+
+  /* Radii & Elevation */
+  --cb-radius-sm: 0.375rem;
+  --cb-radius-md: 0.5rem;
+  --cb-radius-lg: 0.75rem;
+  --cb-shadow-sm: 0 1px 2px rgba(23, 32, 51, 0.05);
+  --cb-shadow-md: 0 6px 20px rgba(23, 32, 51, 0.08);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Core Brand & Surfaces (Dark) */
+  --cb-bg: #10141d;
+  --cb-surface: #191f2b;
+  --cb-surface-elevated: #1f2736;
+  --cb-surface-muted: #252e40;
+
+  /* Typography */
+  --cb-text: #f1f5f9;
+  --cb-text-secondary: #cbd5e1;
+  --cb-text-muted: #94a3b8;
+
+  /* Brand Accents */
+  --cb-primary: #60a5fa;
+  --cb-primary-hover: #93c5fd;
+  --cb-primary-fg: #0b1220;
+  --cb-primary-soft: rgba(96, 165, 250, 0.14);
+
+  --cb-accent: #2dd4bf;
+  --cb-accent-hover: #5eead4;
+  --cb-accent-fg: #062521;
+  --cb-accent-text: #2dd4bf;
+  --cb-accent-soft: rgba(45, 212, 191, 0.14);
+
+  /* Borders & Focus */
+  --cb-border: #2a3447;
+  --cb-border-strong: #3a4861;
+  --cb-ring: #60a5fa;
+
+  /* Semantic Status */
+  --cb-success: #34d399;
+  --cb-success-soft: rgba(52, 211, 153, 0.14);
+  --cb-warning: #fbbf24;
+  --cb-warning-soft: rgba(251, 191, 36, 0.14);
+  --cb-danger: #f87171;
+  --cb-danger-hover: #fca5a5;
+  --cb-danger-fg: #1f0a0a;
+  --cb-danger-soft: rgba(248, 113, 113, 0.14);
+
+  --cb-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --cb-shadow-md: 0 10px 26px rgba(0, 0, 0, 0.45);
+}

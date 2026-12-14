@@ -1,21 +1,65 @@
-:root {
-  --bg-page: #f8fafc;
-  --bg-surface: #ffffff;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --border-subtle: #e2e8f0;
-  --accent: #0f766e;
+@import "tailwindcss";
+@import "../styles/tokens.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-bg: var(--cb-bg);
+  --color-surface: var(--cb-surface);
+  --color-surface-elevated: var(--cb-surface-elevated);
+  --color-surface-muted: var(--cb-surface-muted);
+
+  --color-fg: var(--cb-text);
+  --color-fg-secondary: var(--cb-text-secondary);
+  --color-fg-muted: var(--cb-text-muted);
+
+  --color-primary: var(--cb-primary);
+  --color-primary-hover: var(--cb-primary-hover);
+  --color-primary-fg: var(--cb-primary-fg);
+  --color-primary-soft: var(--cb-primary-soft);
+
+  --color-accent: var(--cb-accent);
+  --color-accent-hover: var(--cb-accent-hover);
+  --color-accent-fg: var(--cb-accent-fg);
+  --color-accent-text: var(--cb-accent-text);
+  --color-accent-soft: var(--cb-accent-soft);
+
+  --color-border: var(--cb-border);
+  --color-border-strong: var(--cb-border-strong);
+  --color-ring: var(--cb-ring);
+
+  --color-success: var(--cb-success);
+  --color-success-soft: var(--cb-success-soft);
+  --color-warning: var(--cb-warning);
+  --color-warning-soft: var(--cb-warning-soft);
+  --color-danger: var(--cb-danger);
+  --color-danger-hover: var(--cb-danger-hover);
+  --color-danger-fg: var(--cb-danger-fg);
+  --color-danger-soft: var(--cb-danger-soft);
+
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--cb-bg);
+    color: var(--cb-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-body {
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  line-height: 1.5;
+  body {
+    min-height: 100vh;
+    background-color: var(--cb-bg);
+    color: var(--cb-text);
+    line-height: 1.5;
+    overflow-x: hidden;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--cb-ring);
+    outline-offset: 2px;
+  }
 }
