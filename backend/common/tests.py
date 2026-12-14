@@ -1,10 +1,13 @@
 """Tests for ClickBuy foundation health endpoint."""
 
+import importlib
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 from django.db import DatabaseError
-from django.test import SimpleTestCase
-from django.urls import reverse
+from django.test import SimpleTestCase, override_settings
+from django.urls import clear_url_caches, reverse
 from rest_framework.test import APIClient
 
 
@@ -71,3 +74,30 @@ class CorsPreflightHeadersTests(SimpleTestCase):
         self.assertIn("x-vendor-id", allowed)
         self.assertIn("idempotency-key", allowed)
         self.assertIn("x-csrftoken", allowed)
+
+
+class DebugMediaServingTests(SimpleTestCase):
+    """Verify MEDIA_ROOT is served under /media/ only when DEBUG=True."""
+
+    def test_debug_true_serves_public_media_without_exposing_missing_files(self):
+        import config.urls as root_urls
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            sample = Path(tmp_media) / "catalog" / "products" / "sample.webp"
+            sample.parent.mkdir(parents=True, exist_ok=True)
+            sample.write_bytes(b"RIFFdemoWEBP")
+
+            with override_settings(DEBUG=True, MEDIA_ROOT=tmp_media, MEDIA_URL="/media/"):
+                importlib.reload(root_urls)
+                clear_url_caches()
+                try:
+                    resp = self.client.get("/media/catalog/products/sample.webp")
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertEqual(b"".join(resp.streaming_content), b"RIFFdemoWEBP")
+
+                    missing = self.client.get("/media/catalog/products/does-not-exist.webp")
+                    self.assertEqual(missing.status_code, 404)
+                finally:
+                    with override_settings(DEBUG=False):
+                        importlib.reload(root_urls)
+                        clear_url_caches()

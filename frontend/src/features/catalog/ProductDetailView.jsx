@@ -61,6 +61,7 @@ export function ProductDetailView({ slug }) {
   const [selectedVariantId, setSelectedVariantId] = useState(null);
   const [selectedOfferId, setSelectedOfferId] = useState(null);
   const [selectedMediaId, setSelectedMediaId] = useState(null);
+  const [failedImageUrl, setFailedImageUrl] = useState(null);
   const [quantity, setQuantity] = useState(1);
   const [justAdded, setJustAdded] = useState(false);
 
@@ -162,7 +163,9 @@ export function ProductDetailView({ slug }) {
     return null;
   }
 
-  const activeImageUrl = resolveMediaUrl(activeMedia?.image_url);
+  const rawActiveImageUrl = resolveMediaUrl(activeMedia?.image_url);
+  const activeImageUrl =
+    rawActiveImageUrl && failedImageUrl !== rawActiveImageUrl ? rawActiveImageUrl : null;
   const specEntries = Object.entries(product.specifications || {});
   const minAllowedQty = Number(activeOffer?.min_order_qty || 1);
   const availableQty = Number(activeOffer?.available_quantity || 0);
@@ -206,6 +209,7 @@ export function ProductDetailView({ slug }) {
                   activeImageUrl.startsWith("http://127.0.0.1") ||
                   activeImageUrl.startsWith("http://localhost")
                 }
+                onError={() => setFailedImageUrl(rawActiveImageUrl)}
                 className="object-contain p-4"
               />
             ) : (

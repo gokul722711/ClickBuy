@@ -1,5 +1,7 @@
 """Root URL configuration for ClickBuy."""
 
+from django.conf import settings
+from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 
@@ -27,3 +29,6 @@ urlpatterns = [
     path("api/v1/admin/vendors/", include("apps.vendors.admin_vendor_urls")),
     path("api/v1/admin/vendor-applications/", include("apps.vendors.admin_urls")),
 ]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

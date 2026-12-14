@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Package, Store } from "lucide-react";
@@ -12,7 +15,9 @@ import { formatCurrency, resolveMediaUrl } from "@/lib/utils";
  * @param {{ product: Record<string, any> }} props
  */
 export function ProductCard({ product }) {
-  const imageUrl = resolveMediaUrl(product?.primary_media?.image_url);
+  const rawImageUrl = resolveMediaUrl(product?.primary_media?.image_url);
+  const [failedImageUrl, setFailedImageUrl] = useState(null);
+  const imageUrl = rawImageUrl && failedImageUrl !== rawImageUrl ? rawImageUrl : null;
   const altText = product?.primary_media?.alt_text || product?.title || "Product image";
   const offerCount = Number(product?.active_offer_count || 0);
   const minPrice = product?.min_price;
@@ -31,6 +36,7 @@ export function ProductCard({ product }) {
             fill
             sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
             unoptimized={imageUrl.startsWith("http://127.0.0.1") || imageUrl.startsWith("http://localhost")}
+            onError={() => setFailedImageUrl(rawImageUrl)}
             className="object-cover transition-transform duration-200 group-hover:scale-[1.02]"
           />
         ) : (
