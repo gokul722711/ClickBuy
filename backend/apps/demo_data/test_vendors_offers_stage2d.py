@@ -27,7 +27,13 @@ from apps.catalog.models import (
 from apps.catalog.offer_services import create_vendor_offer
 from apps.demo_data.catalog_importer import import_demo_catalog
 from apps.demo_data.cleanup import cleanup_demo_dataset
-from apps.demo_data.models import BatchStatus, DemoImportBatch
+from apps.demo_data.models import (
+    BatchStatus,
+    DemoEntityType,
+    DemoImportBatch,
+    DemoImportRecord,
+    SourceClassification,
+)
 from apps.demo_data.safety import DemoDataSafetyError
 from apps.demo_data.seeding import seed_demo_taxonomy
 from apps.demo_data.vendor_offer_importer import (
@@ -42,6 +48,7 @@ from apps.vendors.models import (
     Vendor,
     VendorApplication,
     VendorApplicationDocument,
+    VendorApplicationHistory,
     VendorMembership,
     VendorStatus,
 )
@@ -390,6 +397,93 @@ class Stage2DFullPipelineTests(TestCase):
                     self.assertEqual(
                         VendorOffer.objects.exclude(vendor=self.qa_vendor).count(), 1000
                     )
+                    self.assertEqual(
+                        DemoImportBatch.objects.get(batch_id="clickbuy-demo-v1").status,
+                        BatchStatus.COMPLETED,
+                    )
+            finally:
+                storages._storages.clear()
+                storages._storages.update(orig_storages)
+
+    def test_in_progress_batch_recovery_validates_and_resumes_cleanly(self):
+        with tempfile.TemporaryDirectory() as media_dir:
+            orig_storages = dict(getattr(storages, "_storages", {}))
+            storages._storages.clear()
+            try:
+                with override_settings(**_isolated_storage_settings(media_dir)):
+                    import_demo_catalog(dry_run=False, confirm_demo_import=True)
+                    batch = DemoImportBatch.objects.get(batch_id="clickbuy-demo-v1")
+                    saved_summary = copy.deepcopy(batch.summary_json)
+
+                    # 1. Incomplete Stage 2C (missing completed Stage 2C summary while IN_PROGRESS)
+                    batch.status = BatchStatus.IN_PROGRESS
+                    batch.summary_json = {}
+                    batch.save(update_fields=["status", "summary_json", "updated_at"])
+                    with self.assertRaises(VendorOfferImportError):
+                        import_demo_vendors_and_offers(dry_run=True)
+
+                    batch.status = BatchStatus.COMPLETED
+                    batch.summary_json = saved_summary
+                    batch.save(update_fields=["status", "summary_json", "updated_at"])
+
+                    # 2. Simulate Stage 2D interruption leaving batch IN_PROGRESS after 20 offers
+                    with self.assertRaises(VendorOfferImportError):
+                        import_demo_vendors_and_offers(
+                            dry_run=False,
+                            confirm_demo_import=True,
+                            fail_after_offer_count=20,
+                        )
+                    batch.refresh_from_db()
+                    batch.status = BatchStatus.IN_PROGRESS
+                    batch.save(update_fields=["status", "updated_at"])
+
+                    # 3. Dangling registry PK must reject IN_PROGRESS resumption before writes
+                    bogus = DemoImportRecord.objects.create(
+                        batch=batch,
+                        entity_type=DemoEntityType.VENDOR,
+                        external_id="demo-vendor-999",
+                        target_app_label="vendors",
+                        target_model="vendor",
+                        target_pk="999999999",
+                        is_owned_by_batch=True,
+                        classification=SourceClassification.SYNTHETIC,
+                        source_name="test",
+                        metadata_license="test",
+                        payload_sha256="a" * 64,
+                    )
+                    with self.assertRaises(VendorOfferImportError):
+                        import_demo_vendors_and_offers(dry_run=True)
+                    bogus.delete()
+
+                    # 4. Valid IN_PROGRESS batch dry-runs cleanly without mutating status
+                    dry = import_demo_vendors_and_offers(dry_run=True)
+                    self.assertTrue(dry["dry_run"])
+                    self.assertEqual(dry["counts"]["vendors_reused_unchanged"], 100)
+                    self.assertEqual(dry["counts"]["applications_reused_unchanged"], 6)
+                    self.assertEqual(dry["counts"]["offers_reused_unchanged"], 20)
+                    self.assertEqual(dry["counts"]["offers_created"], 980)
+                    batch.refresh_from_db()
+                    self.assertEqual(batch.status, BatchStatus.IN_PROGRESS)
+
+                    # 5. Confirmed resume finishes remaining offers without duplicating entities
+                    resumed = import_demo_vendors_and_offers(
+                        dry_run=False, confirm_demo_import=True
+                    )
+                    self.assertEqual(resumed["counts"]["vendors_reused_unchanged"], 100)
+                    self.assertEqual(resumed["counts"]["applications_reused_unchanged"], 6)
+                    self.assertEqual(resumed["counts"]["offers_reused_unchanged"], 20)
+                    self.assertEqual(resumed["counts"]["offers_created"], 980)
+                    self.assertEqual(
+                        resumed["vendor_status_counts"], {"approved": 98, "suspended": 2}
+                    )
+                    self.assertEqual(Vendor.objects.exclude(slug="audiohub-qa").count(), 100)
+                    self.assertEqual(
+                        VendorOffer.objects.exclude(vendor=self.qa_vendor).count(), 1000
+                    )
+                    self.assertEqual(User.objects.count(), 106)
+                    self.assertEqual(VendorMembership.objects.count(), 100)
+                    self.assertEqual(VendorApplicationDocument.objects.count(), 106)
+                    self.assertGreater(VendorApplicationHistory.objects.count(), 0)
                     self.assertEqual(
                         DemoImportBatch.objects.get(batch_id="clickbuy-demo-v1").status,
                         BatchStatus.COMPLETED,

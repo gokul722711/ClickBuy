@@ -14,6 +14,8 @@ from apps.catalog.models import (
     ModerationStatus,
     OfferStatus,
     Product,
+    ProductMedia,
+    ProductVariant,
     StockMovement,
     VendorOffer,
 )
@@ -22,12 +24,15 @@ from apps.catalog.offer_services import (
     create_vendor_offer,
     moderate_vendor_offer,
 )
+from apps.shipping.models import VendorShippingProfile
 from apps.shipping.services import upsert_vendor_shipping_profile
 from apps.vendors.models import (
     ApplicationStatus,
     DocumentType,
     Vendor,
     VendorApplication,
+    VendorApplicationDocument,
+    VendorApplicationHistory,
     VendorMembership,
     VendorStatus,
 )
@@ -192,6 +197,154 @@ def _load_stage2c_approved_products(batch, bundle):
     return approved_payload, staged_price_map
 
 
+def _validate_in_progress_resumption(
+    *,
+    batch,
+    manifest_version,
+    manifest_sha256,
+    approved_products,
+    vendor_specs,
+    applicant_specs,
+    staged_price_map,
+):
+    """
+    Validate strict preconditions before resuming an interrupted ``IN_PROGRESS`` batch.
+
+    Ensures Stage 2C completed, every Stage 2C and Stage 2D owned registry record resolves
+    cleanly to its live database row, and existing vendor/offer records are reusable.
+    """
+    if batch.manifest_version != manifest_version or batch.manifest_sha256 != manifest_sha256:
+        raise VendorOfferImportError(
+            f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': manifest version/digest mismatch."
+        )
+
+    summary = batch.summary_json or {}
+    if (
+        not isinstance(summary, dict)
+        or "lifecycle_counts" not in summary
+        or summary.get("batch_id") != batch.batch_id
+        or summary.get("manifest_version") != manifest_version
+        or summary.get("manifest_sha256") != manifest_sha256
+    ):
+        raise VendorOfferImportError(
+            f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': "
+            "missing completed Stage 2C summary metadata."
+        )
+
+    stage2c_checks = (
+        (DemoEntityType.PRODUCT, Product, 700),
+        (DemoEntityType.PRODUCT_VARIANT, ProductVariant, 1145),
+        (DemoEntityType.PRODUCT_MEDIA, ProductMedia, 700),
+    )
+    for entity_type, model_cls, expected_count in stage2c_checks:
+        pks = [
+            int(pk)
+            for pk in DemoImportRecord.objects.filter(
+                batch=batch, entity_type=entity_type, is_owned_by_batch=True
+            ).values_list("target_pk", flat=True)
+        ]
+        if len(pks) != expected_count:
+            raise VendorOfferImportError(
+                f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': expected {expected_count} "
+                f"Stage 2C '{entity_type}' registry records, found {len(pks)}."
+            )
+        live_count = model_cls.objects.filter(pk__in=pks).count()
+        if live_count != expected_count:
+            raise VendorOfferImportError(
+                f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': Stage 2C '{entity_type}' "
+                f"reconciliation mismatch ({live_count} live rows for {expected_count} records)."
+            )
+
+    stage2d_models = {
+        DemoEntityType.USER: User,
+        DemoEntityType.CUSTOMER_PROFILE: CustomerProfile,
+        DemoEntityType.USER_ROLE: UserRole,
+        DemoEntityType.VENDOR_APPLICATION: VendorApplication,
+        DemoEntityType.VENDOR_APPLICATION_DOCUMENT: VendorApplicationDocument,
+        DemoEntityType.VENDOR_APPLICATION_HISTORY: VendorApplicationHistory,
+        DemoEntityType.VENDOR: Vendor,
+        DemoEntityType.VENDOR_MEMBERSHIP: VendorMembership,
+        DemoEntityType.VENDOR_SHIPPING_PROFILE: VendorShippingProfile,
+        DemoEntityType.VENDOR_OFFER: VendorOffer,
+        DemoEntityType.INVENTORY: Inventory,
+        DemoEntityType.STOCK_MOVEMENT: StockMovement,
+    }
+    owned_stage2d_recs = list(
+        DemoImportRecord.objects.filter(
+            batch=batch,
+            entity_type__in=stage2d_models.keys(),
+            is_owned_by_batch=True,
+        )
+    )
+    recs_by_type = {}
+    for rec in owned_stage2d_recs:
+        recs_by_type.setdefault(rec.entity_type, []).append(rec)
+
+    existing_ext_ids = {}
+    for entity_type, model_cls in stage2d_models.items():
+        type_recs = recs_by_type.get(entity_type, [])
+        if not type_recs:
+            existing_ext_ids[entity_type] = set()
+            continue
+        rec_pks = {int(r.target_pk) for r in type_recs}
+        live_pks = set(model_cls.objects.filter(pk__in=rec_pks).values_list("pk", flat=True))
+        if len(live_pks) != len(rec_pks):
+            missing = sorted(rec_pks - live_pks)[:5]
+            raise VendorOfferImportError(
+                f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': registry reconciliation "
+                f"failed for '{entity_type}' (missing DB PKs: {missing})."
+            )
+        existing_ext_ids[entity_type] = {r.external_id for r in type_recs}
+
+    expected_vendor_exts = {v["external_id"] for v in vendor_specs}
+    existing_vendor_exts = existing_ext_ids[DemoEntityType.VENDOR]
+    unexpected_vendors = existing_vendor_exts - expected_vendor_exts
+    if unexpected_vendors:
+        raise VendorOfferImportError(
+            f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': unexpected vendor external_ids "
+            f"{sorted(unexpected_vendors)[:5]}."
+        )
+    for vext in existing_vendor_exts:
+        for req_type, req_ext in (
+            (DemoEntityType.USER, f"{vext}-user"),
+            (DemoEntityType.CUSTOMER_PROFILE, f"{vext}-profile"),
+            (DemoEntityType.USER_ROLE, f"{vext}-custrole"),
+            (DemoEntityType.VENDOR_APPLICATION, f"{vext}-app"),
+            (DemoEntityType.VENDOR_APPLICATION_DOCUMENT, f"{vext}-doc"),
+            (DemoEntityType.VENDOR_MEMBERSHIP, f"{vext}-owner-mem"),
+            (DemoEntityType.VENDOR_SHIPPING_PROFILE, f"{vext}-ship"),
+        ):
+            if req_ext not in existing_ext_ids[req_type]:
+                raise VendorOfferImportError(
+                    f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': incomplete Stage 2D "
+                    f"vendor dependency '{req_ext}' for '{vext}'."
+                )
+
+    expected_app_exts = {a["external_id"] for a in applicant_specs}
+    for app_ext in existing_ext_ids[DemoEntityType.VENDOR_APPLICATION]:
+        if not app_ext.endswith("-app") and app_ext not in expected_app_exts:
+            raise VendorOfferImportError(
+                f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': unexpected application "
+                f"external_id '{app_ext}'."
+            )
+
+    expected_offer_exts = {
+        o["external_id"]
+        for o in build_deterministic_offer_plan(vendor_specs, approved_products, staged_price_map)
+    }
+    existing_offer_exts = existing_ext_ids[DemoEntityType.VENDOR_OFFER]
+    if existing_offer_exts - expected_offer_exts:
+        raise VendorOfferImportError(
+            f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': unexpected offer external_ids."
+        )
+    for oext in existing_offer_exts:
+        if f"{oext}-inv" not in existing_ext_ids[DemoEntityType.INVENTORY]:
+            raise VendorOfferImportError(
+                f"Cannot resume IN_PROGRESS batch '{batch.batch_id}': missing inventory registry "
+                f"record for '{oext}'."
+            )
+
+
 def import_demo_vendors_and_offers(
     *,
     manifest_path=None,
@@ -227,10 +380,20 @@ def import_demo_vendors_and_offers(
         raise VendorOfferImportError(
             f"DemoImportBatch '{resolved_batch_id}' not found. Run Stage 2A & Stage 2C first."
         )
-    if batch.status != BatchStatus.COMPLETED and batch.status != BatchStatus.PARTIAL:
+    was_in_progress = batch.status == BatchStatus.IN_PROGRESS
+    if batch.status not in (
+        BatchStatus.COMPLETED,
+        BatchStatus.PARTIAL,
+        BatchStatus.IN_PROGRESS,
+    ):
         raise VendorOfferImportError(
             f"DemoImportBatch '{resolved_batch_id}' must complete Stage 2C first "
             f"(current status='{batch.status}')."
+        )
+    if was_in_progress and allow_manifest_upgrade:
+        raise VendorOfferImportError(
+            "Cannot pass --allow-manifest-upgrade while recovering "
+            f"IN_PROGRESS batch '{resolved_batch_id}'."
         )
     if not allow_manifest_upgrade and (
         batch.manifest_version != manifest_version or batch.manifest_sha256 != manifest_sha256
@@ -259,6 +422,17 @@ def import_demo_vendors_and_offers(
         architecture_doc_path=architecture_doc_path,
     )
     applicant_specs = build_onboarding_applicant_specs()
+
+    if was_in_progress:
+        _validate_in_progress_resumption(
+            batch=batch,
+            manifest_version=manifest_version,
+            manifest_sha256=manifest_sha256,
+            approved_products=approved_products,
+            vendor_specs=vendor_specs,
+            applicant_specs=applicant_specs,
+            staged_price_map=staged_price_map,
+        )
 
     counts = Counter()
     conflicts = []

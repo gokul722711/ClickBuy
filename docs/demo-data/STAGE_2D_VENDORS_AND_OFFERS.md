@@ -15,3 +15,4 @@
   - Allocated `10` offers per vendor across `660` approved products (`440×1 + 140×2 + 40×3 + 40×4 = 1,000`; `0` offers on the `40` lifecycle-only products).
   - Final status split after suspending the `2` vendors' `20` offers via `moderate_vendor_offer(action="suspend")`: **`900` `active`** (`880` in-stock + `20` zero-stock), **`40` `paused`**, **`30` `draft`**, **`20` `suspended`**, **`10` `archived`**.
 - **Inventory & Ledger:** `1,000` 1:1 `Inventory` records and `970` initial `RESTOCK` `StockMovement` rows (`880` active in-stock + `40` paused + `30` draft + `20` pre-suspension offers).
+- **Interrupted Batch Recovery:** `import_demo_vendors_offers` permits resuming `BatchStatus.IN_PROGRESS` only when batch identity/manifest version+digest match strictly, completed Stage 2C summary and `700`/`1,145`/`700` catalogue records reconcile 1:1, and all existing owned Stage 2D registry records resolve cleanly to live database rows.
