@@ -220,13 +220,19 @@ erDiagram
 | `DELETE` | `/api/v1/vendors/applications/{uuid}/documents/{doc_uuid}/` | Delete unreviewed draft document | Applicant (Owner) |
 | `GET` | `/api/v1/vendors/applications/{uuid}/documents/{doc_uuid}/download/` | Download private document | Applicant (Owner) |
 
-#### 4. Vendor Management (`/api/v1/vendor/`)
+#### 4. Vendor Management (`/api/v1/vendors/{vendor_uuid}/` & legacy `/api/v1/vendor/`)
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET/PATCH` | `/api/v1/vendor/profile/` | Manage vendor organization & business profile | Vendor RBAC (`Vendor Owner`/`Store Manager`) |
-| `GET/POST` | `/api/v1/vendor/members/` | List or invite/add vendor team members | Vendor RBAC (`Vendor Owner`) |
-| `PATCH/DELETE` | `/api/v1/vendor/members/{id}/` | Update role or remove member | Vendor RBAC (`Vendor Owner`) |
-| `GET` | `/api/v1/vendor/reports/summary/` | Informational sales, order totals, payment status, basic refund summary | Vendor RBAC (`Vendor Owner`/`Finance Staff`) |
+| `GET/PATCH` | `/api/v1/vendors/{vendor_uuid}/profile/` | Retrieve or update permitted vendor business info (`approval_info` & `shipping_profile` read-only) | Vendor RBAC (`vendor.profile.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/status/` | Retrieve operational status, approval metadata & vendor lifecycle audit history | Vendor RBAC (`vendor.profile.manage`) |
+| `GET/POST` | `/api/v1/vendors/{vendor_uuid}/members/` | List, invite (`invited`), or associate active vendor staff members (`?status=`, `?role_code=`) | Vendor RBAC (`vendor.members.manage`) |
+| `GET/PATCH/DELETE` | `/api/v1/vendors/{vendor_uuid}/members/{membership_uuid}/` | Retrieve, update role/status (`active`/`suspended`), or remove member (protects last `vendor_owner`) | Vendor RBAC (`vendor.members.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/members/history/` | Query immutable membership audit events scoped to vendor | Vendor RBAC (`vendor.members.manage`) |
+| `GET` | `/api/v1/vendors/invitations/` | List pending `invited` vendor staff memberships for the authenticated user | Authenticated (Recipient) |
+| `POST` | `/api/v1/vendors/invitations/{membership_uuid}/accept/` | Accept a pending vendor staff invitation (intended user only) | Authenticated (Recipient) |
+| `POST` | `/api/v1/vendors/invitations/{membership_uuid}/decline/` | Decline a pending vendor staff invitation (intended user only) | Authenticated (Recipient) |
+| `GET` | `/api/v1/admin/vendors/{vendor_uuid}/history/` | Admin view of vendor operational status & lifecycle audit history | Admin RBAC (`platform.vendors.review`) |
+| `GET` | `/api/v1/vendor/reports/summary/` | *(Batch 2 — Deferred)* Vendor sales, order totals & refund analytics summary | Vendor RBAC (`vendor.finance.view`) |
 
 #### 5. Categories & Attributes
 | Method | Endpoint | Purpose | Auth |
@@ -249,21 +255,33 @@ erDiagram
 }
 ```
 
-#### 6. Products, Offers & Variants
+#### 6. Products, Offers & Variants (`/api/v1/vendors/{vendor_uuid}/`)
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET/POST` | `/api/v1/vendor/products/` | Search common products / propose product & variant definitions | Approved Vendor |
-| `GET/POST` | `/api/v1/vendor/offers/` | List vendor offers or attach offer (`product_variant_id`, `vendor_sku`, `price`) | Approved Vendor (Owner) |
-| `GET/PATCH/DELETE` | `/api/v1/vendor/offers/{id}/` | Manage vendor offer (`vendor_id` scoped) | Approved Vendor (Owner) |
-| `POST` | `/api/v1/vendor/products/{id}/variants/` | Propose/define canonical variant (`variant_attributes`) on a product | Approved Vendor |
-| `POST` | `/api/v1/vendor/media/` | Upload validated product/variant image | Approved Vendor |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/products/search/` | Search existing approved canonical products before proposing duplicates | Vendor RBAC (`vendor.products.manage`) |
+| `GET/POST` | `/api/v1/vendors/{vendor_uuid}/products/` | List vendor proposals or create new `DRAFT` canonical proposal | Vendor RBAC (`vendor.products.manage`) |
+| `GET/PATCH` | `/api/v1/vendors/{vendor_uuid}/products/{product_uuid}/` | Retrieve or edit `DRAFT`/`CHANGES_REQUESTED` proposal | Vendor RBAC (`vendor.products.manage`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/products/{product_uuid}/submit/` | Submit or resubmit proposal with optional `response_note` for moderation | Vendor RBAC (`vendor.products.manage`) |
+| `GET/POST` | `/api/v1/vendors/{vendor_uuid}/products/{product_uuid}/variants/` | List or add canonical variants on editable proposal | Vendor RBAC (`vendor.products.manage`) |
+| `PATCH/DELETE` | `/api/v1/vendors/{vendor_uuid}/products/{product_uuid}/variants/{variant_uuid}/` | Update or remove variant on editable proposal | Vendor RBAC (`vendor.products.manage`) |
+| `GET/POST` | `/api/v1/vendors/{vendor_uuid}/products/{product_uuid}/media/` | List or upload validated product/variant images on editable proposal | Vendor RBAC (`vendor.products.manage`) |
+| `GET/PATCH/DELETE` | `/api/v1/vendors/{vendor_uuid}/products/{product_uuid}/media/{media_uuid}/` | Retrieve, update metadata, or delete proposal media | Vendor RBAC (`vendor.products.manage`) |
+| `GET/POST` | `/api/v1/vendors/{vendor_uuid}/offers/` | Search/filter/sort (`?q=`, `?category=`, `?brand=`, `?in_stock=`, `?sort=`) or create offer on approved variant | Vendor RBAC (`vendor.products.manage`) |
+| `GET/PATCH/DELETE` | `/api/v1/vendors/{vendor_uuid}/offers/{offer_uuid}/` | Retrieve, update pricing/SKU/status, or archive vendor offer | Vendor RBAC (`vendor.products.manage`) |
 
-#### 7. Inventory
+#### 7. Inventory (`/api/v1/vendors/{vendor_uuid}/`)
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET` | `/api/v1/vendor/inventory/` | List inventory levels & `low_stock_threshold` across vendor offers | Vendor Member |
-| `POST` | `/api/v1/vendor/inventory/{offer_id}/adjust/` | Atomic stock adjustment creating `StockMovement` | Vendor RBAC (`Inventory Manager`/`Store Manager`/`Vendor Owner`) |
-| `GET` | `/api/v1/vendor/inventory/{offer_id}/movements/` | Audit history of stock movements | Vendor Member |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/inventory/` | Search, filter (`?q=`, `?product=`, `?low_stock=`, `?out_of_stock=`, `?in_stock=`) & sort inventory | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/inventory/overview/` | Aggregate inventory totals & in-stock/low-stock/out-of-stock counts | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/inventory/low-stock/` | List inventory at or below `low_stock_threshold` | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/inventory/out-of-stock/` | List inventory with zero sellable stock | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET/PATCH` | `/api/v1/vendors/{vendor_uuid}/inventory/{offer_uuid}/` | Retrieve single inventory detail or update `low_stock_threshold` | Vendor RBAC (`vendor.inventory.manage`) |
+| `POST` | `/api/v1/vendors/{vendor_uuid}/inventory/{offer_uuid}/adjust/` | Atomic `restock`/`adjustment`/`set_on_hand` (`select_for_update`), immutable `StockMovement` & deduplicated low-stock alerts | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/inventory/{offer_uuid}/movements/` | Audit history of stock movements for one offer | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/stock-movements/` | Vendor-wide movement ledger (`?offer=`, `?product=`, `?movement_type=`, `?created_after=`) | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/stock-movements/{movement_uuid}/` | Single immutable `StockMovement` detail (`quantity_before_on_hand`) | Vendor RBAC (`vendor.inventory.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/notifications/` | Low-stock & moderation notifications scoped to vendor member | Vendor Member (Scoped) |
 
 #### 8. Product Discovery, Search & Filters
 | Method | Endpoint | Purpose | Auth |
@@ -316,10 +334,10 @@ erDiagram
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
 | `GET/PUT/PATCH` | `/api/v1/vendors/{vendor_uuid}/shipping-profile/` | Manage vendor dispatch origin, prep time & estimated delivery bounds | Vendor RBAC (`vendor.profile.manage`) |
-| `GET` | `/api/v1/vendors/{vendor_uuid}/shipments/` | List shipments scoped to vendor | Vendor RBAC (`vendor.orders.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/shipments/` | Filter (`?carrier_name=`, `?tracking_number=`, `?q=`, `?status=`, `?vendor_order=`) & list vendor shipments | Vendor RBAC (`vendor.orders.manage`) |
 | `POST` | `/api/v1/vendors/{vendor_uuid}/orders/{vendor_order_uuid}/shipments/` | Create shipment, commit reserved inventory & mark sub-order `shipped` | Vendor RBAC (`vendor.orders.manage`) |
-| `GET` | `/api/v1/vendors/{vendor_uuid}/shipments/{shipment_uuid}/` | Retrieve vendor shipment and tracking timeline | Vendor RBAC (`vendor.orders.manage`) |
-| `POST` | `/api/v1/vendors/{vendor_uuid}/shipments/{shipment_uuid}/events/` | Append immutable `ShipmentEvent` (`in_transit`, `out_for_delivery`, `delivered`) | Vendor RBAC (`vendor.orders.manage`) |
+| `GET/PATCH` | `/api/v1/vendors/{vendor_uuid}/shipments/{shipment_uuid}/` | Retrieve shipment timeline or update non-terminal tracking metadata | Vendor RBAC (`vendor.orders.manage`) |
+| `GET/POST` | `/api/v1/vendors/{vendor_uuid}/shipments/{shipment_uuid}/events/` | List chronological tracking events or append monotonic `ShipmentEvent` milestone | Vendor RBAC (`vendor.orders.manage`) |
 | `GET` | `/api/v1/orders/{order_uuid}/shipments/` | Customer view of shipments and tracking timeline across sub-orders | Customer (`customer.orders.view`) |
 
 #### 13. Cancellations, Returns & Simulated Refunds

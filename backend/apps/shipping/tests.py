@@ -148,3 +148,139 @@ class ShippingAndTrackingTests(TestCase):
         with self.assertRaises(ValidationError):
             evt.save()
         self.assertEqual(Shipment.objects.filter(public_id=shipment_uuid).count(), 1)
+
+    def test_order_filters_shipment_filters_patch_event_history_and_role_boundaries(self):
+        from django.contrib.auth import get_user_model
+
+        from apps.accounts.models import RBACScope, Role
+        from apps.vendors.models import MembershipStatus, VendorMembership
+
+        User = get_user_model()
+        order = _place_multi_vendor_order(self.fix, qty_a=1, qty_b=1, key="ship-filt-1")
+        vo_a = order.vendor_orders.get(vendor=self.fix["vendor_a"])
+        va_client = self._client(self.fix["vendor_user_a"])
+
+        # Vendor sub-order search, payment_status, status, delivery_status, and sort.
+        vo_list_url = reverse(
+            "vendor-order-list", kwargs={"vendor_uuid": self.fix["vendor_a"].public_id}
+        )
+        list_res = va_client.get(
+            vo_list_url,
+            {
+                "q": order.order_number,
+                "payment_status": "succeeded",
+                "status": "confirmed",
+                "delivery_status": "undelivered",
+                "sort": "total_desc",
+            },
+        )
+        self.assertEqual(list_res.status_code, 200)
+        self.assertEqual(list_res.json()["count"], 1)
+
+        # Create shipment, update non-terminal tracking URL, test event guards & list.
+        ship_url = reverse(
+            "vendor-order-shipment-create",
+            kwargs={
+                "vendor_uuid": self.fix["vendor_a"].public_id,
+                "vendor_order_uuid": vo_a.public_id,
+            },
+        )
+        ship = va_client.post(
+            ship_url,
+            {"carrier_name": "Delhivery", "tracking_number": "DLV-9000"},
+            format="json",
+        )
+        s_uuid = ship.data["public_id"]
+        s_detail_url = reverse(
+            "vendor-shipment-detail",
+            kwargs={"vendor_uuid": self.fix["vendor_a"].public_id, "shipment_uuid": s_uuid},
+        )
+        self.assertEqual(
+            va_client.patch(
+                s_detail_url,
+                {"tracking_url": "https://track.example.com/DLV-9000", "notes": "Updated URL"},
+                format="json",
+            ).data["tracking_url"],
+            "https://track.example.com/DLV-9000",
+        )
+
+        # Shipment filtering via list endpoint.
+        s_list = va_client.get(
+            reverse("vendor-shipment-list", kwargs={"vendor_uuid": self.fix["vendor_a"].public_id}),
+            {"carrier_name": "delh", "tracking_number": "9000", "q": "DLV-9000"},
+        )
+        self.assertEqual(s_list.status_code, 200)
+        self.assertEqual(s_list.json()["count"], 1)
+
+        # Event transitions: dispatched -> in_transit ok; duplicate/backward rejected (409).
+        evt_url = reverse(
+            "vendor-shipment-event-create",
+            kwargs={"vendor_uuid": self.fix["vendor_a"].public_id, "shipment_uuid": s_uuid},
+        )
+        self.assertEqual(
+            va_client.post(
+                evt_url, {"status": ShipmentStatus.IN_TRANSIT}, format="json"
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            va_client.post(
+                evt_url, {"status": ShipmentStatus.IN_TRANSIT}, format="json"
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            va_client.post(
+                evt_url, {"status": ShipmentStatus.DISPATCHED}, format="json"
+            ).status_code,
+            409,
+        )
+        evts_get = va_client.get(evt_url)
+        self.assertEqual(evts_get.status_code, 200)
+        self.assertEqual(len(evts_get.json()["results"]), 2)
+
+        # Deliver shipment, then ensure terminal PATCH metadata is rejected (409).
+        self.assertEqual(
+            va_client.post(
+                evt_url, {"status": ShipmentStatus.DELIVERED}, format="json"
+            ).status_code,
+            201,
+        )
+        self.assertEqual(
+            va_client.patch(s_detail_url, {"notes": "After deliver"}, format="json").status_code,
+            409,
+        )
+
+        # Security boundary: Order Manager cannot touch offers or inventory.
+        ord_user = User.objects.create_user(
+            email="ordmgr@example.com", password="StrongPassword!2026"
+        )
+        ord_role, _ = Role.objects.get_or_create(
+            code="order_manager",
+            defaults={"scope": RBACScope.VENDOR, "name": {"en": "Order Manager"}},
+        )
+        VendorMembership.objects.create(
+            user=ord_user,
+            vendor=self.fix["vendor_a"],
+            role=ord_role,
+            status=MembershipStatus.ACTIVE,
+        )
+        ord_client = self._client(ord_user)
+        self.assertEqual(ord_client.get(vo_list_url).status_code, 200)
+        self.assertEqual(
+            ord_client.get(
+                reverse(
+                    "vendor-offer-list-create",
+                    kwargs={"vendor_uuid": self.fix["vendor_a"].public_id},
+                )
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            ord_client.get(
+                reverse(
+                    "vendor-inventory-list", kwargs={"vendor_uuid": self.fix["vendor_a"].public_id}
+                )
+            ).status_code,
+            403,
+        )

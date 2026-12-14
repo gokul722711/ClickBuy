@@ -291,9 +291,17 @@ class VendorOrderListView(generics.ListAPIView):
     serializer_class = VendorOrderSerializer
 
     def get_queryset(self):
+        params = self.request.query_params
+        status_filter = params.get("status") or params.get("fulfillment_status")
         return list_vendor_sub_orders(
             self.request.vendor,
-            status_filter=self.request.query_params.get("status"),
+            status_filter=status_filter,
+            payment_status=params.get("payment_status"),
+            delivery_status=params.get("delivery_status"),
+            query=params.get("q"),
+            created_after=params.get("created_after"),
+            created_before=params.get("created_before"),
+            sort=params.get("sort"),
         )
 
 

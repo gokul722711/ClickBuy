@@ -6,12 +6,18 @@ from .portal_views import (
     AdminVendorDetailView,
     AdminVendorListView,
     AdminVendorReactivateView,
+    AdminVendorStatusHistoryView,
     AdminVendorSuspendView,
 )
 
 urlpatterns = [
     path("", AdminVendorListView.as_view(), name="admin-vendor-list"),
     path("<uuid:vendor_uuid>/", AdminVendorDetailView.as_view(), name="admin-vendor-detail"),
+    path(
+        "<uuid:vendor_uuid>/history/",
+        AdminVendorStatusHistoryView.as_view(),
+        name="admin-vendor-status-history",
+    ),
     path(
         "<uuid:vendor_uuid>/suspend/",
         AdminVendorSuspendView.as_view(),

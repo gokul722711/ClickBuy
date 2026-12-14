@@ -109,7 +109,7 @@ class PublicProductListView(APIView):
                 parsed_min = Decimal(min_price)
             if max_price not in (None, ""):
                 parsed_max = Decimal(max_price)
-        except (InvalidOperation, ValueError):
+        except InvalidOperation, ValueError:
             return Response(
                 {
                     "error": {
@@ -214,9 +214,7 @@ class VendorProductProposalListCreateView(APIView):
             )
         except CatalogServiceError as exc:
             return _service_error_response(exc)
-        return Response(
-            VendorProposalReadSerializer(product).data, status=status.HTTP_201_CREATED
-        )
+        return Response(VendorProposalReadSerializer(product).data, status=status.HTTP_201_CREATED)
 
 
 class VendorProductProposalDetailView(APIView):
@@ -271,11 +269,15 @@ class VendorProductProposalSubmitView(APIView):
     required_vendor_permission = "vendor.products.manage"
 
     def post(self, request, vendor_uuid, product_uuid):
+        response_note = ""
+        if isinstance(request.data, dict):
+            response_note = str(request.data.get("response_note", ""))
         try:
             product = submit_vendor_product_proposal(
                 vendor=request.vendor,
                 actor=request.user,
                 product_uuid=product_uuid,
+                response_note=response_note,
                 request=request,
             )
         except CatalogServiceError as exc:
@@ -284,10 +286,28 @@ class VendorProductProposalSubmitView(APIView):
 
 
 class VendorProposalVariantCreateView(APIView):
-    """Add a variant to a vendor's editable product proposal."""
+    """List or add a variant to a vendor's editable product proposal."""
 
     permission_classes = [IsAuthenticated, IsVendorMemberWithPermission]
     required_vendor_permission = "vendor.products.manage"
+
+    def get(self, request, vendor_uuid, product_uuid):
+        product = get_vendor_product_proposal(request.vendor, product_uuid)
+        if product is None:
+            return Response(
+                {
+                    "error": {
+                        "code": "product_not_found",
+                        "message": "Product proposal not found.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {"results": ProductVariantManageSerializer(product.variants.all(), many=True).data},
+            status=status.HTTP_200_OK,
+        )
 
     def post(self, request, vendor_uuid, product_uuid):
         serializer = ProductVariantWriteSerializer(data=request.data)
@@ -307,12 +327,66 @@ class VendorProposalVariantCreateView(APIView):
         )
 
 
+class VendorProposalVariantDetailView(APIView):
+    """Update or delete a variant on a vendor's editable product proposal."""
+
+    permission_classes = [IsAuthenticated, IsVendorMemberWithPermission]
+    required_vendor_permission = "vendor.products.manage"
+
+    def patch(self, request, vendor_uuid, product_uuid, variant_uuid):
+        serializer = ProductVariantWriteSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        try:
+            variant = update_product_variant(
+                actor=request.user,
+                product_uuid=product_uuid,
+                variant_uuid=variant_uuid,
+                data=serializer.validated_data,
+                vendor=request.vendor,
+                request=request,
+            )
+        except CatalogServiceError as exc:
+            return _service_error_response(exc)
+        return Response(ProductVariantManageSerializer(variant).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, vendor_uuid, product_uuid, variant_uuid):
+        try:
+            delete_product_variant(
+                actor=request.user,
+                product_uuid=product_uuid,
+                variant_uuid=variant_uuid,
+                vendor=request.vendor,
+                request=request,
+            )
+        except CatalogServiceError as exc:
+            return _service_error_response(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class VendorProposalMediaUploadView(APIView):
-    """Upload validated image media to a vendor's editable product proposal."""
+    """List or upload validated image media to a vendor's editable product proposal."""
 
     permission_classes = [IsAuthenticated, IsVendorMemberWithPermission]
     required_vendor_permission = "vendor.products.manage"
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get(self, request, vendor_uuid, product_uuid):
+        product = get_vendor_product_proposal(request.vendor, product_uuid)
+        if product is None:
+            return Response(
+                {
+                    "error": {
+                        "code": "product_not_found",
+                        "message": "Product proposal not found.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {"results": ProductMediaManageSerializer(product.media.all(), many=True).data},
+            status=status.HTTP_200_OK,
+        )
 
     def post(self, request, vendor_uuid, product_uuid):
         serializer = ProductMediaUploadSerializer(data=request.data)
@@ -330,6 +404,69 @@ class VendorProposalMediaUploadView(APIView):
         except CatalogServiceError as exc:
             return _service_error_response(exc)
         return Response(ProductMediaManageSerializer(media).data, status=status.HTTP_201_CREATED)
+
+
+class VendorProposalMediaDetailView(APIView):
+    """Retrieve, update metadata, or delete media on a vendor's editable product proposal."""
+
+    permission_classes = [IsAuthenticated, IsVendorMemberWithPermission]
+    required_vendor_permission = "vendor.products.manage"
+
+    def get(self, request, vendor_uuid, product_uuid, media_uuid):
+        product = get_vendor_product_proposal(request.vendor, product_uuid)
+        if product is None:
+            return Response(
+                {
+                    "error": {
+                        "code": "product_not_found",
+                        "message": "Product proposal not found.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        media = product.media.filter(public_id=media_uuid).first()
+        if media is None:
+            return Response(
+                {
+                    "error": {
+                        "code": "media_not_found",
+                        "message": "Product media not found.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(ProductMediaManageSerializer(media).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, vendor_uuid, product_uuid, media_uuid):
+        serializer = ProductMediaUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        try:
+            media = update_product_media(
+                actor=request.user,
+                product_uuid=product_uuid,
+                media_uuid=media_uuid,
+                data=serializer.validated_data,
+                vendor=request.vendor,
+                request=request,
+            )
+        except CatalogServiceError as exc:
+            return _service_error_response(exc)
+        return Response(ProductMediaManageSerializer(media).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, vendor_uuid, product_uuid, media_uuid):
+        try:
+            delete_product_media(
+                actor=request.user,
+                product_uuid=product_uuid,
+                media_uuid=media_uuid,
+                vendor=request.vendor,
+                request=request,
+            )
+        except CatalogServiceError as exc:
+            return _service_error_response(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class AdminProductListCreateView(APIView):

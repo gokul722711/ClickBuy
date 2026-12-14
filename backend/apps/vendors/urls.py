@@ -2,6 +2,11 @@
 
 from django.urls import path
 
+from .portal_views import (
+    UserVendorInvitationAcceptView,
+    UserVendorInvitationDeclineView,
+    UserVendorInvitationListView,
+)
 from .views import (
     ApplicantApplicationDetailView,
     ApplicantApplicationDocumentDetailView,
@@ -12,6 +17,17 @@ from .views import (
 )
 
 urlpatterns = [
+    path("invitations/", UserVendorInvitationListView.as_view(), name="vendor-invitation-list"),
+    path(
+        "invitations/<uuid:membership_uuid>/accept/",
+        UserVendorInvitationAcceptView.as_view(),
+        name="vendor-invitation-accept",
+    ),
+    path(
+        "invitations/<uuid:membership_uuid>/decline/",
+        UserVendorInvitationDeclineView.as_view(),
+        name="vendor-invitation-decline",
+    ),
     path(
         "applications/",
         ApplicantApplicationListCreateView.as_view(),

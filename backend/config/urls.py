@@ -15,6 +15,7 @@ urlpatterns = [
     path("api/v1/returns/", include("apps.orders.return_urls")),
     path("api/v1/portals/", include("common.portal_urls")),
     path("api/v1/vendors/", include("apps.vendors.urls")),
+    path("api/v1/vendors/<uuid:vendor_uuid>/", include("apps.vendors.r08_urls")),
     path("api/v1/vendors/<uuid:vendor_uuid>/", include("apps.catalog.vendor_urls")),
     path("api/v1/vendors/<uuid:vendor_uuid>/", include("apps.orders.vendor_urls")),
     path("api/v1/vendors/<uuid:vendor_uuid>/", include("apps.shipping.vendor_urls")),

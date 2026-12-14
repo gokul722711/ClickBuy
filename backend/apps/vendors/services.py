@@ -759,12 +759,96 @@ def update_vendor_profile(*, vendor, actor, data, request=None):
     return vendor
 
 
-def list_vendor_members(vendor):
+def list_vendor_members(vendor, *, status_filter=None, role_code=None):
     """List memberships strictly belonging to the given vendor."""
+    qs = VendorMembership.objects.select_related("user", "role", "invited_by").filter(vendor=vendor)
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    if role_code:
+        qs = qs.filter(role__code=role_code)
+    return qs.order_by("created_at", "id")
+
+
+def get_vendor_member(vendor, membership_uuid):
+    """Fetch one VendorMembership strictly scoped to vendor."""
     return (
         VendorMembership.objects.select_related("user", "role", "invited_by")
-        .filter(vendor=vendor)
-        .order_by("created_at", "id")
+        .filter(vendor=vendor, public_id=membership_uuid)
+        .first()
+    )
+
+
+def get_vendor_operational_status(vendor):
+    """Return operational status, onboarding approval summary, and status history."""
+    from common.models import AuditLog
+
+    approved_app = (
+        VendorApplication.objects.filter(approved_vendor=vendor, status=ApplicationStatus.APPROVED)
+        .order_by("-decided_at", "-id")
+        .first()
+    )
+    shipping_profile = getattr(vendor, "shipping_profile", None)
+    history_rows = list(
+        AuditLog.objects.select_related("actor")
+        .filter(
+            target_type="vendor",
+            target_id=str(vendor.public_id),
+            action__in=[
+                "vendor.approved",
+                "vendor.suspended",
+                "vendor.reactivated",
+                "vendor.profile_updated",
+            ],
+        )
+        .order_by("-created_at", "-id")[:50]
+    )
+    return {
+        "vendor_public_id": str(vendor.public_id),
+        "name": vendor.name,
+        "slug": vendor.slug,
+        "status": vendor.status,
+        "is_operational": vendor.status == VendorStatus.APPROVED,
+        "created_at": vendor.created_at,
+        "approval_info": (
+            {
+                "application_public_id": str(approved_app.public_id),
+                "approved_at": approved_app.decided_at,
+            }
+            if approved_app is not None
+            else None
+        ),
+        "shipping_profile_configured": shipping_profile is not None,
+        "status_history": [
+            {
+                "public_id": str(entry.public_id),
+                "action": entry.action,
+                "actor_email": entry.actor.email if entry.actor else None,
+                "changes": entry.changes,
+                "created_at": entry.created_at,
+            }
+            for entry in history_rows
+        ],
+    }
+
+
+def list_vendor_membership_history(vendor):
+    """Return immutable audit records of membership changes strictly scoped to vendor."""
+    from common.models import AuditLog
+
+    return (
+        AuditLog.objects.select_related("actor")
+        .filter(
+            target_type="vendor",
+            target_id=str(vendor.public_id),
+            action__in=[
+                "vendor.member_added",
+                "vendor.member_updated",
+                "vendor.member_removed",
+                "vendor.member_invitation_accepted",
+                "vendor.member_invitation_declined",
+            ],
+        )
+        .order_by("-created_at", "-id")
     )
 
 
@@ -787,8 +871,10 @@ def _ensure_another_active_owner_exists(vendor, excluding_membership):
         )
 
 
-def add_vendor_member(*, vendor, actor, email, role_code, request=None):
-    """Add an existing user to the vendor organization with a vendor-scoped RBAC role."""
+def add_vendor_member(
+    *, vendor, actor, email, role_code, status=MembershipStatus.ACTIVE, request=None
+):
+    """Add or invite an existing active user to the vendor with a vendor-scoped RBAC role."""
     normalized_email = User.objects.normalize_email(email)
     target_user = User.objects.filter(email=normalized_email, is_active=True).first()
     if target_user is None:
@@ -806,6 +892,14 @@ def add_vendor_member(*, vendor, actor, email, role_code, request=None):
             status_code=400,
         )
 
+    if status not in {MembershipStatus.ACTIVE, MembershipStatus.INVITED}:
+        raise VendorServiceError(
+            "Initial membership status must be 'active' or 'invited'.",
+            code="invalid_membership_status",
+            status_code=400,
+            field="status",
+        )
+
     if VendorMembership.objects.filter(user=target_user, vendor=vendor).exists():
         raise VendorServiceError(
             "User is already a member of this vendor organization.",
@@ -815,20 +909,32 @@ def add_vendor_member(*, vendor, actor, email, role_code, request=None):
 
     has_other = VendorMembership.objects.filter(user=target_user).exists()
     with transaction.atomic():
-        membership = VendorMembership.objects.create(
-            user=target_user,
-            vendor=vendor,
-            role=role,
-            status=MembershipStatus.ACTIVE,
-            is_default=not has_other,
-            invited_by=actor,
-        )
+        Vendor.objects.select_for_update().get(pk=vendor.pk)
+        try:
+            membership = VendorMembership.objects.create(
+                user=target_user,
+                vendor=vendor,
+                role=role,
+                status=status,
+                is_default=not has_other,
+                invited_by=actor,
+            )
+        except IntegrityError as exc:
+            raise VendorServiceError(
+                "User is already a member of this vendor organization.",
+                code="membership_exists",
+                status_code=409,
+            ) from exc
         record_audit_log(
             actor=actor,
             action="vendor.member_added",
             target_type="vendor",
             target_id=vendor.public_id,
-            changes={"member_email": target_user.email, "role_code": role.code},
+            changes={
+                "member_email": target_user.email,
+                "role_code": role.code,
+                "status": membership.status,
+            },
             request=request,
         )
     return VendorMembership.objects.select_related("user", "role", "invited_by").get(
@@ -836,11 +942,105 @@ def add_vendor_member(*, vendor, actor, email, role_code, request=None):
     )
 
 
+def list_user_vendor_invitations(user):
+    """List pending INVITED memberships for the authenticated user on approved vendors."""
+    return (
+        VendorMembership.objects.select_related("vendor", "role", "invited_by")
+        .filter(
+            user=user,
+            status=MembershipStatus.INVITED,
+            vendor__status=VendorStatus.APPROVED,
+        )
+        .order_by("-created_at", "-id")
+    )
+
+
+def accept_vendor_invitation(*, user, membership_uuid, request=None):
+    """Accept a pending vendor invitation belonging strictly to the authenticated user."""
+    with transaction.atomic():
+        membership = (
+            VendorMembership.objects.select_for_update(of=("self",))
+            .select_related("vendor", "role", "invited_by")
+            .filter(user=user, public_id=membership_uuid)
+            .first()
+        )
+        if membership is None:
+            raise VendorServiceError(
+                "Vendor invitation not found.",
+                code="invitation_not_found",
+                status_code=404,
+            )
+        if membership.vendor.status != VendorStatus.APPROVED:
+            raise VendorServiceError(
+                "Cannot accept invitation while the vendor organization is not active.",
+                code="vendor_not_approved",
+                status_code=409,
+            )
+        if membership.status != MembershipStatus.INVITED:
+            raise VendorServiceError(
+                f"Invitation cannot be accepted from '{membership.status}' status.",
+                code="invalid_invitation_status",
+                status_code=409,
+            )
+        membership.status = MembershipStatus.ACTIVE
+        membership.save(update_fields=["status", "updated_at"])
+        record_audit_log(
+            actor=user,
+            action="vendor.member_invitation_accepted",
+            target_type="vendor",
+            target_id=membership.vendor.public_id,
+            changes={
+                "member_email": user.email,
+                "role_code": membership.role.code,
+                "membership_public_id": str(membership.public_id),
+            },
+            request=request,
+        )
+    return VendorMembership.objects.select_related("vendor", "role", "invited_by").get(
+        pk=membership.pk
+    )
+
+
+def decline_vendor_invitation(*, user, membership_uuid, request=None):
+    """Decline and remove a pending vendor invitation belonging strictly to the user."""
+    with transaction.atomic():
+        membership = (
+            VendorMembership.objects.select_for_update(of=("self",))
+            .select_related("vendor", "role")
+            .filter(user=user, public_id=membership_uuid)
+            .first()
+        )
+        if membership is None:
+            raise VendorServiceError(
+                "Vendor invitation not found.",
+                code="invitation_not_found",
+                status_code=404,
+            )
+        if membership.status != MembershipStatus.INVITED:
+            raise VendorServiceError(
+                f"Invitation cannot be declined from '{membership.status}' status.",
+                code="invalid_invitation_status",
+                status_code=409,
+            )
+        vendor_id = membership.vendor.public_id
+        role_code = membership.role.code
+        membership.delete()
+        record_audit_log(
+            actor=user,
+            action="vendor.member_invitation_declined",
+            target_type="vendor",
+            target_id=vendor_id,
+            changes={"member_email": user.email, "role_code": role_code},
+            request=request,
+        )
+
+
 def update_vendor_member(
     *, vendor, actor, membership_uuid, role_code=None, member_status=None, request=None
 ):
     """Update a vendor team member's role or status while protecting last vendor_owner."""
     with transaction.atomic():
+        Vendor.objects.select_for_update().get(pk=vendor.pk)
         membership = (
             VendorMembership.objects.select_for_update(of=("self",))
             .select_related("user", "role", "invited_by")
@@ -855,8 +1055,7 @@ def update_vendor_member(
             )
 
         was_active_owner = (
-            membership.status == MembershipStatus.ACTIVE
-            and membership.role.code == "vendor_owner"
+            membership.status == MembershipStatus.ACTIVE and membership.role.code == "vendor_owner"
         )
         updated = []
         if role_code is not None:
@@ -902,6 +1101,7 @@ def update_vendor_member(
 def remove_vendor_member(*, vendor, actor, membership_uuid, request=None):
     """Remove a vendor team member while preventing removal of the sole active owner."""
     with transaction.atomic():
+        Vendor.objects.select_for_update().get(pk=vendor.pk)
         membership = (
             VendorMembership.objects.select_for_update(of=("self",))
             .select_related("user", "role")
@@ -914,10 +1114,7 @@ def remove_vendor_member(*, vendor, actor, membership_uuid, request=None):
                 code="membership_not_found",
                 status_code=404,
             )
-        if (
-            membership.status == MembershipStatus.ACTIVE
-            and membership.role.code == "vendor_owner"
-        ):
+        if membership.status == MembershipStatus.ACTIVE and membership.role.code == "vendor_owner":
             _ensure_another_active_owner_exists(vendor, membership)
 
         removed_email = membership.user.email

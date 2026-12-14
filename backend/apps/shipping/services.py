@@ -37,6 +37,36 @@ TERMINAL_SHIPMENT_STATUSES = {
     ShipmentStatus.RETURNED_TO_SENDER,
 }
 
+SHIPMENT_ALLOWED_TRANSITIONS = {
+    ShipmentStatus.LABEL_CREATED: {ShipmentStatus.DISPATCHED, ShipmentStatus.IN_TRANSIT},
+    ShipmentStatus.DISPATCHED: {
+        ShipmentStatus.IN_TRANSIT,
+        ShipmentStatus.OUT_FOR_DELIVERY,
+        ShipmentStatus.DELIVERED,
+        ShipmentStatus.FAILED_ATTEMPT,
+        ShipmentStatus.RETURNED_TO_SENDER,
+    },
+    ShipmentStatus.IN_TRANSIT: {
+        ShipmentStatus.OUT_FOR_DELIVERY,
+        ShipmentStatus.DELIVERED,
+        ShipmentStatus.FAILED_ATTEMPT,
+        ShipmentStatus.RETURNED_TO_SENDER,
+    },
+    ShipmentStatus.OUT_FOR_DELIVERY: {
+        ShipmentStatus.DELIVERED,
+        ShipmentStatus.FAILED_ATTEMPT,
+        ShipmentStatus.RETURNED_TO_SENDER,
+    },
+    ShipmentStatus.FAILED_ATTEMPT: {
+        ShipmentStatus.IN_TRANSIT,
+        ShipmentStatus.OUT_FOR_DELIVERY,
+        ShipmentStatus.DELIVERED,
+        ShipmentStatus.RETURNED_TO_SENDER,
+    },
+    ShipmentStatus.DELIVERED: set(),
+    ShipmentStatus.RETURNED_TO_SENDER: set(),
+}
+
 
 def upsert_vendor_shipping_profile(*, vendor, actor, data, request=None):
     """Create or update vendor-level shipping defaults."""
@@ -261,6 +291,71 @@ def create_shipment(
         return shipment
 
 
+def update_shipment_details(*, vendor, actor, shipment_uuid, data, request=None):
+    """Update permitted courier/tracking/ETA metadata on a non-terminal Shipment."""
+    with transaction.atomic():
+        shipment = (
+            Shipment.objects.select_for_update(of=("self",))
+            .select_related("vendor_order", "vendor")
+            .filter(public_id=shipment_uuid, vendor=vendor)
+            .first()
+        )
+        if shipment is None:
+            raise ShippingServiceError(
+                "Shipment not found.", code="shipment_not_found", status_code=404
+            )
+        if shipment.status in TERMINAL_SHIPMENT_STATUSES:
+            raise ShippingServiceError(
+                f"Cannot modify shipment metadata in terminal status '{shipment.status}'.",
+                code="shipment_already_terminal",
+                status_code=409,
+            )
+
+        next_start = data.get("estimated_delivery_start", shipment.estimated_delivery_start)
+        next_end = data.get("estimated_delivery_end", shipment.estimated_delivery_end)
+        if next_start is not None and next_end is not None and next_start > next_end:
+            raise ShippingServiceError(
+                "estimated_delivery_start cannot be after estimated_delivery_end.",
+                code="invalid_estimated_delivery_dates",
+                status_code=400,
+                field="estimated_delivery_start",
+            )
+
+        updated = []
+        for field in (
+            "carrier_name",
+            "service_level",
+            "tracking_number",
+            "tracking_url",
+            "estimated_delivery_start",
+            "estimated_delivery_end",
+            "notes",
+        ):
+            if field in data:
+                val = data[field].strip() if isinstance(data[field], str) else data[field]
+                if field in {"carrier_name", "tracking_number"} and not val:
+                    raise ShippingServiceError(
+                        f"{field} cannot be blank.",
+                        code="validation_error",
+                        status_code=400,
+                        field=field,
+                    )
+                setattr(shipment, field, val)
+                updated.append(field)
+
+        if updated:
+            shipment.save(update_fields=[*updated, "updated_at"])
+            record_audit_log(
+                actor=actor,
+                action="shipment.updated",
+                target_type="Shipment",
+                target_id=shipment.public_id,
+                changes={"updated_fields": updated},
+                request=request,
+            )
+        return shipment
+
+
 def record_shipment_event(
     *,
     vendor,
@@ -305,6 +400,19 @@ def record_shipment_event(
                 "Cannot record tracking events on shipment in terminal status "
                 f"'{shipment.status}'.",
                 code="shipment_already_terminal",
+                status_code=409,
+            )
+        if status == shipment.status:
+            raise ShippingServiceError(
+                f"Shipment is already in status '{status}'.",
+                code="duplicate_shipment_transition",
+                status_code=409,
+            )
+        allowed_next = SHIPMENT_ALLOWED_TRANSITIONS.get(shipment.status, set())
+        if status not in allowed_next:
+            raise ShippingServiceError(
+                f"Cannot transition shipment from '{shipment.status}' to '{status}'.",
+                code="invalid_shipment_transition",
                 status_code=409,
             )
 

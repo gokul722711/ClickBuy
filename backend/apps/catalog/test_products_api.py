@@ -49,9 +49,7 @@ class CanonicalProductManagementTests(TestCase):
                     "BACKEND": "django.core.files.storage.FileSystemStorage",
                     "OPTIONS": {"location": self.temp_media_dir, "base_url": "/media/"},
                 },
-                "staticfiles": {
-                    "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
-                },
+                "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
                 "private": {
                     "BACKEND": "django.core.files.storage.FileSystemStorage",
                     "OPTIONS": {"location": self.temp_media_dir, "base_url": None},
@@ -473,3 +471,131 @@ class CanonicalProductManagementTests(TestCase):
         self.assertEqual(merged.json()["merged_into_public_id"], canonical["public_id"])
         self.assertEqual(merged.json()["moderation_status"], ModerationStatus.REJECTED)
         self.assertFalse(Product.objects.get(public_id=near_dup["public_id"]).is_active)
+
+    def test_vendor_proposal_variant_media_crud_and_changes_requested_response(self):
+        vendor_client = APIClient()
+        vendor_client.force_authenticate(user=self.vendor_a_user)
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=self.admin)
+
+        prop_url = reverse(
+            "vendor-product-proposal-list-create",
+            kwargs={"vendor_uuid": self.vendor_a.public_id},
+        )
+        prop = vendor_client.post(
+            prop_url,
+            {
+                "category_public_id": str(self.category.public_id),
+                "brand_public_id": str(self.brand.public_id),
+                "slug": "linen-kurta",
+                "title": {"en": "Linen Kurta"},
+                "specifications": {"fabric": "Linen"},
+                "default_variant_attributes": {"color": "black"},
+            },
+            format="json",
+        ).json()
+        p_uuid = prop["public_id"]
+
+        # Add second variant, update it, and upload + update + delete media.
+        var_res = vendor_client.post(
+            reverse(
+                "vendor-product-proposal-variant-create",
+                kwargs={"vendor_uuid": self.vendor_a.public_id, "product_uuid": p_uuid},
+            ),
+            {"variant_attributes": {"color": "blue"}},
+            format="json",
+        )
+        self.assertEqual(var_res.status_code, 201)
+        var_uuid = var_res.json()["public_id"]
+        self.assertEqual(
+            vendor_client.patch(
+                reverse(
+                    "vendor-product-proposal-variant-detail",
+                    kwargs={
+                        "vendor_uuid": self.vendor_a.public_id,
+                        "product_uuid": p_uuid,
+                        "variant_uuid": var_uuid,
+                    },
+                ),
+                {"mpn": "LK-BLUE-01"},
+                format="json",
+            ).json()["mpn"],
+            "LK-BLUE-01",
+        )
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # 1x1 PNG bytes
+        png_bytes = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf"
+            b"\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        media_upload_url = reverse(
+            "vendor-product-proposal-media-upload",
+            kwargs={"vendor_uuid": self.vendor_a.public_id, "product_uuid": p_uuid},
+        )
+        up_res = vendor_client.post(
+            media_upload_url,
+            {"image": SimpleUploadedFile("kurta.png", png_bytes, content_type="image/png")},
+            format="multipart",
+        )
+        self.assertEqual(up_res.status_code, 201)
+        m_uuid = up_res.json()["public_id"]
+        media_detail_url = reverse(
+            "vendor-product-proposal-media-detail",
+            kwargs={
+                "vendor_uuid": self.vendor_a.public_id,
+                "product_uuid": p_uuid,
+                "media_uuid": m_uuid,
+            },
+        )
+        self.assertEqual(
+            vendor_client.patch(
+                media_detail_url, {"alt_text": {"en": "Front view"}}, format="json"
+            ).json()["alt_text"],
+            {"en": "Front view"},
+        )
+
+        # Cross-vendor isolation on proposal media detail.
+        vb_client = APIClient()
+        vb_client.force_authenticate(user=self.vendor_b_user)
+        self.assertEqual(
+            vb_client.get(
+                reverse(
+                    "vendor-product-proposal-media-detail",
+                    kwargs={
+                        "vendor_uuid": self.vendor_b.public_id,
+                        "product_uuid": p_uuid,
+                        "media_uuid": m_uuid,
+                    },
+                )
+            ).status_code,
+            404,
+        )
+
+        # Submit -> admin requests changes -> vendor edits & resubmits with response_note.
+        sub_url = reverse(
+            "vendor-product-proposal-submit",
+            kwargs={"vendor_uuid": self.vendor_a.public_id, "product_uuid": p_uuid},
+        )
+        self.assertEqual(vendor_client.post(sub_url).status_code, 200)
+        self.assertEqual(
+            admin_client.post(
+                reverse("admin-product-moderate", kwargs={"product_uuid": p_uuid}),
+                {"action": "request_changes", "reason": "Clarify linen grade"},
+                format="json",
+            ).status_code,
+            200,
+        )
+        resub = vendor_client.post(
+            sub_url,
+            {"response_note": "Updated linen specification and verified media"},
+            format="json",
+        )
+        self.assertEqual(resub.status_code, 200)
+        self.assertEqual(resub.json()["moderation_status"], ModerationStatus.PENDING_REVIEW)
+        self.assertEqual(
+            resub.json()["moderation_logs"][-1]["reason"],
+            "Updated linen specification and verified media",
+        )

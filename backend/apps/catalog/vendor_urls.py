@@ -4,10 +4,15 @@ from django.urls import path
 
 from .offer_views import (
     VendorInventoryAdjustView,
+    VendorInventoryDetailView,
     VendorInventoryListView,
+    VendorInventoryOverviewView,
+    VendorLowStockListView,
     VendorNotificationListView,
     VendorOfferDetailView,
     VendorOfferListCreateView,
+    VendorOutOfStockListView,
+    VendorStockMovementDetailView,
     VendorStockMovementListView,
 )
 from .product_views import (
@@ -15,8 +20,10 @@ from .product_views import (
     VendorProductProposalDetailView,
     VendorProductProposalListCreateView,
     VendorProductProposalSubmitView,
+    VendorProposalMediaDetailView,
     VendorProposalMediaUploadView,
     VendorProposalVariantCreateView,
+    VendorProposalVariantDetailView,
 )
 
 urlpatterns = [
@@ -46,9 +53,19 @@ urlpatterns = [
         name="vendor-product-proposal-variant-create",
     ),
     path(
+        "products/<uuid:product_uuid>/variants/<uuid:variant_uuid>/",
+        VendorProposalVariantDetailView.as_view(),
+        name="vendor-product-proposal-variant-detail",
+    ),
+    path(
         "products/<uuid:product_uuid>/media/",
         VendorProposalMediaUploadView.as_view(),
         name="vendor-product-proposal-media-upload",
+    ),
+    path(
+        "products/<uuid:product_uuid>/media/<uuid:media_uuid>/",
+        VendorProposalMediaDetailView.as_view(),
+        name="vendor-product-proposal-media-detail",
     ),
     path("offers/", VendorOfferListCreateView.as_view(), name="vendor-offer-list-create"),
     path(
@@ -58,6 +75,26 @@ urlpatterns = [
     ),
     path("inventory/", VendorInventoryListView.as_view(), name="vendor-inventory-list"),
     path(
+        "inventory/overview/",
+        VendorInventoryOverviewView.as_view(),
+        name="vendor-inventory-overview",
+    ),
+    path(
+        "inventory/low-stock/",
+        VendorLowStockListView.as_view(),
+        name="vendor-inventory-low-stock",
+    ),
+    path(
+        "inventory/out-of-stock/",
+        VendorOutOfStockListView.as_view(),
+        name="vendor-inventory-out-of-stock",
+    ),
+    path(
+        "inventory/<uuid:offer_uuid>/",
+        VendorInventoryDetailView.as_view(),
+        name="vendor-inventory-detail",
+    ),
+    path(
         "inventory/<uuid:offer_uuid>/adjust/",
         VendorInventoryAdjustView.as_view(),
         name="vendor-inventory-adjust",
@@ -66,6 +103,16 @@ urlpatterns = [
         "inventory/<uuid:offer_uuid>/movements/",
         VendorStockMovementListView.as_view(),
         name="vendor-inventory-movements",
+    ),
+    path(
+        "stock-movements/",
+        VendorStockMovementListView.as_view(),
+        name="vendor-stock-movement-list",
+    ),
+    path(
+        "stock-movements/<uuid:movement_uuid>/",
+        VendorStockMovementDetailView.as_view(),
+        name="vendor-stock-movement-detail",
     ),
     path(
         "notifications/",

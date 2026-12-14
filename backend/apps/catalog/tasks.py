@@ -3,11 +3,12 @@
 from celery import shared_task
 
 from apps.catalog.models import Inventory
+from common.models import Notification
 from common.notifications import notify_vendor_members_by_permission
 
 
 def emit_low_stock_alert(inventory_id):
-    """Create low-stock notifications for inventory/store managers of the owning vendor."""
+    """Create deduplicated low-stock notifications for inventory/store managers."""
     inventory = (
         Inventory.objects.select_related("vendor", "vendor_offer__product_variant__product")
         .filter(pk=inventory_id)
@@ -19,6 +20,16 @@ def emit_low_stock_alert(inventory_id):
         return 0
 
     offer = inventory.vendor_offer
+    if Notification.objects.filter(
+        vendor=inventory.vendor,
+        notification_type="low_stock",
+        is_read=False,
+        payload__vendor_offer_public_id=str(offer.public_id),
+        payload__quantity_on_hand=inventory.quantity_on_hand,
+        payload__quantity_reserved=inventory.quantity_reserved,
+        payload__low_stock_threshold=inventory.low_stock_threshold,
+    ).exists():
+        return 0
     variant = offer.product_variant
     product_title = variant.product.get_localized_title()
     created = notify_vendor_members_by_permission(

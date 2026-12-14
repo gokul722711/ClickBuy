@@ -7,18 +7,25 @@ from rest_framework.views import APIView
 
 from common.permissions import IsVendorMemberWithPermission
 
-from .selectors import get_vendor_shipment, get_vendor_shipping_profile, list_vendor_shipments
+from .selectors import (
+    get_vendor_shipment,
+    get_vendor_shipping_profile,
+    list_vendor_shipment_events,
+    list_vendor_shipments,
+)
 from .serializers import (
     ShipmentCreateSerializer,
     ShipmentEventCreateSerializer,
     ShipmentEventSerializer,
     ShipmentSerializer,
+    ShipmentUpdateSerializer,
     VendorShippingProfileSerializer,
 )
 from .services import (
     ShippingServiceError,
     create_shipment,
     record_shipment_event,
+    update_shipment_details,
     upsert_vendor_shipping_profile,
 )
 
@@ -99,10 +106,16 @@ class VendorShipmentListView(generics.ListAPIView):
     serializer_class = ShipmentSerializer
 
     def get_queryset(self):
+        params = self.request.query_params
         return list_vendor_shipments(
             self.request.vendor,
-            vendor_order_uuid=self.request.query_params.get("vendor_order"),
-            status_filter=self.request.query_params.get("status"),
+            vendor_order_uuid=params.get("vendor_order"),
+            status_filter=params.get("status"),
+            carrier_name=params.get("carrier_name"),
+            tracking_number=params.get("tracking_number"),
+            query=params.get("q"),
+            created_after=params.get("created_after"),
+            created_before=params.get("created_before"),
         )
 
 
@@ -149,12 +162,46 @@ class VendorShipmentDetailView(APIView):
             )
         return Response(ShipmentSerializer(shipment).data, status=status.HTTP_200_OK)
 
+    def patch(self, request, vendor_uuid, shipment_uuid):
+        serializer = ShipmentUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        try:
+            shipment = update_shipment_details(
+                vendor=request.vendor,
+                actor=request.user,
+                shipment_uuid=shipment_uuid,
+                data=serializer.validated_data,
+                request=request,
+            )
+        except ShippingServiceError as exc:
+            return _shipping_error_response(exc)
+        shipment = get_vendor_shipment(request.vendor, shipment.public_id)
+        return Response(ShipmentSerializer(shipment).data, status=status.HTTP_200_OK)
+
 
 class VendorShipmentEventCreateView(APIView):
-    """Record a manual tracking checkpoint (marking sub-order DELIVERED on delivered event)."""
+    """List chronological tracking events or record a manual checkpoint on a vendor Shipment."""
 
     permission_classes = [IsAuthenticated, IsVendorMemberWithPermission]
     required_vendor_permission = "vendor.orders.manage"
+
+    def get(self, request, vendor_uuid, shipment_uuid):
+        events = list_vendor_shipment_events(request.vendor, shipment_uuid)
+        if events is None:
+            return Response(
+                {
+                    "error": {
+                        "code": "shipment_not_found",
+                        "message": "Shipment not found.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {"results": ShipmentEventSerializer(events, many=True).data},
+            status=status.HTTP_200_OK,
+        )
 
     def post(self, request, vendor_uuid, shipment_uuid):
         serializer = ShipmentEventCreateSerializer(data=request.data)

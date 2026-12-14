@@ -11,14 +11,24 @@ from .offer_services import resolve_variant_by_uuid
 class InventoryReadSerializer(serializers.ModelSerializer):
     """Vendor inventory snapshot serializer."""
 
-    vendor_offer_public_id = serializers.UUIDField(
-        source="vendor_offer.public_id", read_only=True
-    )
+    vendor_offer_public_id = serializers.UUIDField(source="vendor_offer.public_id", read_only=True)
     vendor_sku = serializers.CharField(source="vendor_offer.vendor_sku", read_only=True)
+    product_public_id = serializers.UUIDField(
+        source="vendor_offer.product_variant.product.public_id", read_only=True
+    )
     product_slug = serializers.SlugField(
         source="vendor_offer.product_variant.product.slug", read_only=True
     )
+    product_title = serializers.SerializerMethodField()
+    product_variant_public_id = serializers.UUIDField(
+        source="vendor_offer.product_variant.public_id", read_only=True
+    )
+    variant_attributes = serializers.JSONField(
+        source="vendor_offer.product_variant.variant_attributes", read_only=True
+    )
     quantity_available = serializers.IntegerField(read_only=True)
+    is_low_stock = serializers.SerializerMethodField()
+    is_out_of_stock = serializers.SerializerMethodField()
 
     class Meta:
         model = Inventory
@@ -26,14 +36,31 @@ class InventoryReadSerializer(serializers.ModelSerializer):
             "public_id",
             "vendor_offer_public_id",
             "vendor_sku",
+            "product_public_id",
             "product_slug",
+            "product_title",
+            "product_variant_public_id",
+            "variant_attributes",
             "quantity_on_hand",
             "quantity_reserved",
             "quantity_available",
             "low_stock_threshold",
+            "is_low_stock",
+            "is_out_of_stock",
             "updated_at",
         )
         read_only_fields = fields
+
+    def get_product_title(self, obj):
+        return obj.vendor_offer.product_variant.product.get_localized_title(
+            self.context.get("language")
+        )
+
+    def get_is_low_stock(self, obj):
+        return obj.quantity_available <= obj.low_stock_threshold
+
+    def get_is_out_of_stock(self, obj):
+        return obj.quantity_available <= 0
 
 
 class VendorOfferReadSerializer(serializers.ModelSerializer):
@@ -45,12 +72,23 @@ class VendorOfferReadSerializer(serializers.ModelSerializer):
         source="product_variant.product.public_id", read_only=True
     )
     product_slug = serializers.SlugField(source="product_variant.product.slug", read_only=True)
+    product_title = serializers.SerializerMethodField()
+    category_slug = serializers.SlugField(
+        source="product_variant.product.category.slug", read_only=True
+    )
+    brand_slug = serializers.SlugField(
+        source="product_variant.product.brand.slug", read_only=True, allow_null=True
+    )
     product_variant_public_id = serializers.UUIDField(
         source="product_variant.public_id", read_only=True
     )
     variant_attributes = serializers.JSONField(
         source="product_variant.variant_attributes", read_only=True
     )
+    available_quantity = serializers.IntegerField(
+        source="inventory.quantity_available", read_only=True, default=0
+    )
+    is_in_stock = serializers.SerializerMethodField()
     inventory = InventoryReadSerializer(read_only=True)
 
     class Meta:
@@ -61,6 +99,9 @@ class VendorOfferReadSerializer(serializers.ModelSerializer):
             "vendor_slug",
             "product_public_id",
             "product_slug",
+            "product_title",
+            "category_slug",
+            "brand_slug",
             "product_variant_public_id",
             "variant_attributes",
             "vendor_sku",
@@ -73,11 +114,20 @@ class VendorOfferReadSerializer(serializers.ModelSerializer):
             "status",
             "moderation_status",
             "moderation_note",
+            "available_quantity",
+            "is_in_stock",
             "inventory",
             "created_at",
             "updated_at",
         )
         read_only_fields = fields
+
+    def get_product_title(self, obj):
+        return obj.product_variant.product.get_localized_title(self.context.get("language"))
+
+    def get_is_in_stock(self, obj):
+        inv = getattr(obj, "inventory", None)
+        return bool(inv and inv.quantity_available > 0)
 
 
 class VendorOfferCreateSerializer(serializers.Serializer):
@@ -126,6 +176,13 @@ class VendorOfferUpdateSerializer(serializers.Serializer):
     )
 
 
+class InventoryThresholdUpdateSerializer(serializers.Serializer):
+    """Input validation for updating an inventory item's low-stock threshold."""
+
+    low_stock_threshold = serializers.IntegerField(min_value=0)
+    note = serializers.CharField(required=False, allow_blank=True, default="")
+
+
 class InventoryAdjustSerializer(serializers.Serializer):
     """Input validation for atomic vendor stock adjustments."""
 
@@ -138,13 +195,21 @@ class InventoryAdjustSerializer(serializers.Serializer):
 class StockMovementSerializer(serializers.ModelSerializer):
     """Immutable StockMovement ledger entry serializer."""
 
+    vendor_offer_public_id = serializers.UUIDField(
+        source="inventory.vendor_offer.public_id", read_only=True
+    )
+    vendor_sku = serializers.CharField(source="inventory.vendor_offer.vendor_sku", read_only=True)
     actor_email = serializers.EmailField(source="actor.email", read_only=True, allow_null=True)
+    quantity_before_on_hand = serializers.SerializerMethodField()
 
     class Meta:
         model = StockMovement
         fields = (
             "public_id",
+            "vendor_offer_public_id",
+            "vendor_sku",
             "movement_type",
+            "quantity_before_on_hand",
             "quantity_delta",
             "quantity_after_on_hand",
             "quantity_after_reserved",
@@ -155,6 +220,11 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "created_at",
         )
         read_only_fields = fields
+
+    def get_quantity_before_on_hand(self, obj):
+        if obj.movement_type in {"reserve", "release"}:
+            return obj.quantity_after_on_hand
+        return obj.quantity_after_on_hand - obj.quantity_delta
 
 
 class AdminOfferModerateSerializer(serializers.Serializer):

@@ -1,8 +1,9 @@
 """Optimized N+1-free selectors for Customer, Vendor, and Platform-Admin order queries."""
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 
 from apps.shipping.models import Shipment, ShipmentEvent
+from common.dates import parse_boundary_datetime
 
 from .models import (
     Order,
@@ -75,8 +76,18 @@ def get_customer_order(user, order_uuid):
     )
 
 
-def list_vendor_sub_orders(vendor, *, status_filter=None):
-    """Return VendorOrders scoped strictly to vendor organization."""
+def list_vendor_sub_orders(
+    vendor,
+    *,
+    status_filter=None,
+    payment_status=None,
+    delivery_status=None,
+    query=None,
+    created_after=None,
+    created_before=None,
+    sort=None,
+):
+    """Return VendorOrders scoped strictly to vendor organization with search, filters, and sort."""
     qs = (
         VendorOrder.objects.filter(vendor=vendor)
         .select_related("parent_order__user", "vendor")
@@ -89,11 +100,39 @@ def list_vendor_sub_orders(vendor, *, status_filter=None):
                 ).order_by("-created_at", "-id"),
             ),
         )
-        .order_by("-created_at", "-id")
     )
     if status_filter:
         qs = qs.filter(status=status_filter)
-    return qs
+    if payment_status:
+        qs = qs.filter(parent_order__payment_status=payment_status)
+    if delivery_status:
+        if delivery_status == "delivered":
+            qs = qs.filter(status="delivered")
+        elif delivery_status == "undelivered":
+            qs = qs.exclude(status="delivered")
+        else:
+            qs = qs.filter(shipments__status=delivery_status)
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(sub_order_number__icontains=cleaned)
+                | Q(parent_order__order_number__icontains=cleaned)
+                | Q(items__vendor_sku_snapshot__icontains=cleaned)
+                | Q(items__product_title_snapshot__icontains=cleaned)
+            )
+    if ca := parse_boundary_datetime(created_after, end_of_day=False):
+        qs = qs.filter(created_at__gte=ca)
+    if cb := parse_boundary_datetime(created_before, end_of_day=True):
+        qs = qs.filter(created_at__lte=cb)
+
+    sort_map = {
+        "created_at_asc": ("created_at", "id"),
+        "created_at_desc": ("-created_at", "-id"),
+        "total_asc": ("total_amount", "id"),
+        "total_desc": ("-total_amount", "id"),
+    }
+    return qs.distinct().order_by(*sort_map.get(sort, ("-created_at", "-id")))
 
 
 def get_vendor_sub_order(vendor, vendor_order_uuid):

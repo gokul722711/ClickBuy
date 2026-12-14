@@ -323,9 +323,7 @@ class VendorOffersInventoryAndDiscoveryTests(TestCase):
             pub.get(f"{list_url}?attr.color=midnight").json()["results"][0]["slug"],
             "astra-phone-pro",
         )
-        self.assertEqual(
-            pub.get(f"{list_url}?min_price=10000&max_price=20000").json()["count"], 1
-        )
+        self.assertEqual(pub.get(f"{list_url}?min_price=10000&max_price=20000").json()["count"], 1)
         self.assertEqual(
             pub.get(f"{list_url}?min_price=10000&max_price=20000&in_stock=true").json()["count"],
             0,
@@ -364,8 +362,9 @@ class VendorOffersInventoryAndDiscoveryTests(TestCase):
         self.assertEqual(react.status_code, 200)
         self.assertEqual(
             len(
-                pub.get(reverse("catalog-product-detail", kwargs={"slug": "astra-phone-pro"}))
-                .json()["offers"]
+                pub.get(
+                    reverse("catalog-product-detail", kwargs={"slug": "astra-phone-pro"})
+                ).json()["offers"]
             ),
             2,
         )
@@ -454,3 +453,128 @@ class VendorOffersInventoryAndDiscoveryTests(TestCase):
         first_mv.note = "edited"
         with self.assertRaises(ValidationError):
             first_mv.save()
+
+    def test_offer_filters_inventory_overview_ledger_and_no_duplicate_low_stock_alerts(self):
+        va_prod = APIClient()
+        va_prod.force_authenticate(user=self.vendor_a_prod)
+        offers_url = reverse(
+            "vendor-offer-list-create", kwargs={"vendor_uuid": self.vendor_a.public_id}
+        )
+
+        o1 = va_prod.post(
+            offers_url,
+            {
+                "product_variant_public_id": str(self.phone_pro_midnight.public_id),
+                "vendor_sku": "FILTER-A1",
+                "price": "50000.00",
+                "status": OfferStatus.ACTIVE,
+                "initial_quantity": 10,
+                "low_stock_threshold": 5,
+            },
+            format="json",
+        ).json()
+        va_prod.post(
+            offers_url,
+            {
+                "product_variant_public_id": str(self.phone_lite_silver.public_id),
+                "vendor_sku": "FILTER-A2",
+                "price": "42000.00",
+                "status": OfferStatus.PAUSED,
+                "initial_quantity": 0,
+                "low_stock_threshold": 3,
+            },
+            format="json",
+        ).json()
+
+        # Vendor offer search, brand/category, in_stock, and sorting.
+        filt_res = va_prod.get(
+            offers_url,
+            {
+                "q": "FILTER-A",
+                "category": "electronics",
+                "brand": "astra",
+                "in_stock": "true",
+                "sort": "price_desc",
+            },
+        )
+        self.assertEqual(filt_res.status_code, 200)
+        self.assertEqual(filt_res.json()["count"], 1)
+        self.assertEqual(filt_res.json()["results"][0]["vendor_sku"], "FILTER-A1")
+
+        # Inventory overview & filtered endpoints.
+        va_inv = APIClient()
+        va_inv.force_authenticate(user=self.vendor_a_inv)
+        ov_res = va_inv.get(
+            reverse("vendor-inventory-overview", kwargs={"vendor_uuid": self.vendor_a.public_id})
+        )
+        self.assertEqual(ov_res.status_code, 200)
+        self.assertEqual(ov_res.json()["total_inventory_records"], 2)
+        self.assertEqual(ov_res.json()["total_available"], 10)
+        self.assertEqual(ov_res.json()["out_of_stock_count"], 1)
+
+        out_res = va_inv.get(
+            reverse(
+                "vendor-inventory-out-of-stock", kwargs={"vendor_uuid": self.vendor_a.public_id}
+            )
+        )
+        self.assertEqual(out_res.json()["count"], 1)
+        self.assertEqual(out_res.json()["results"][0]["vendor_sku"], "FILTER-A2")
+
+        # Update threshold via detail PATCH, then drop below threshold -> 1 alert.
+        detail_url = reverse(
+            "vendor-inventory-detail",
+            kwargs={"vendor_uuid": self.vendor_a.public_id, "offer_uuid": o1["public_id"]},
+        )
+        self.assertEqual(
+            va_inv.patch(detail_url, {"low_stock_threshold": 6}, format="json").status_code, 200
+        )
+
+        adj_url = reverse(
+            "vendor-inventory-adjust",
+            kwargs={"vendor_uuid": self.vendor_a.public_id, "offer_uuid": o1["public_id"]},
+        )
+        # Drop 10 -> 4 (crosses below 6 -> 1 alert emitted per inventory manager).
+        va_inv.post(adj_url, {"operation": "adjustment", "quantity": -6}, format="json")
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.vendor_a_inv,
+                vendor=self.vendor_a,
+                notification_type="low_stock",
+                payload__vendor_offer_public_id=o1["public_id"],
+            ).count(),
+            1,
+        )
+        # Drop 4 -> 3 while already low stock -> NO duplicate alert created.
+        va_inv.post(adj_url, {"operation": "adjustment", "quantity": -1}, format="json")
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.vendor_a_inv,
+                vendor=self.vendor_a,
+                notification_type="low_stock",
+                payload__vendor_offer_public_id=o1["public_id"],
+            ).count(),
+            1,
+        )
+
+        # Wide stock movement ledger + single movement detail + previous quantity field.
+        mv_list_url = reverse(
+            "vendor-stock-movement-list", kwargs={"vendor_uuid": self.vendor_a.public_id}
+        )
+        mv_res = va_inv.get(mv_list_url, {"movement_type": "adjustment", "offer": o1["public_id"]})
+        self.assertEqual(mv_res.status_code, 200)
+        self.assertEqual(mv_res.json()["count"], 2)
+        first_mv_data = mv_res.json()["results"][0]
+        self.assertEqual(first_mv_data["quantity_before_on_hand"], 4)
+        self.assertEqual(first_mv_data["quantity_delta"], -1)
+        self.assertEqual(first_mv_data["quantity_after_on_hand"], 3)
+
+        mv_detail = va_inv.get(
+            reverse(
+                "vendor-stock-movement-detail",
+                kwargs={
+                    "vendor_uuid": self.vendor_a.public_id,
+                    "movement_uuid": first_mv_data["public_id"],
+                },
+            )
+        )
+        self.assertEqual(mv_detail.status_code, 200)

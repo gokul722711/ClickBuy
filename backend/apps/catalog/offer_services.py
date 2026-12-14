@@ -97,9 +97,7 @@ def _ensure_variant_eligible_for_offer(product_variant):
 
 def _get_offer_with_inventory(vendor, offer_uuid):
     return (
-        VendorOffer.objects.select_related(
-            "vendor", "product_variant__product", "inventory"
-        )
+        VendorOffer.objects.select_related("vendor", "product_variant__product", "inventory")
         .filter(vendor=vendor, public_id=offer_uuid)
         .first()
     )
@@ -260,9 +258,7 @@ def update_vendor_offer(*, vendor, actor, offer_uuid, data, request=None):
 
         next_price = data.get("price", offer.price)
         next_mrp = (
-            data["compare_at_price"]
-            if "compare_at_price" in data
-            else offer.compare_at_price
+            data["compare_at_price"] if "compare_at_price" in data else offer.compare_at_price
         )
         next_handling = data.get("handling_time_days", offer.handling_time_days)
         next_min = data.get("min_order_qty", offer.min_order_qty)
@@ -371,6 +367,7 @@ def adjust_vendor_inventory(
 
         old_hand = inventory.quantity_on_hand
         old_available = inventory.quantity_available
+        old_threshold = inventory.low_stock_threshold
         qty = int(quantity)
 
         if operation == "restock":
@@ -450,11 +447,9 @@ def adjust_vendor_inventory(
             )
 
         new_available = inventory.quantity_available
-        crossed_into_low_stock = (
-            new_available <= inventory.low_stock_threshold
-            and (old_available > inventory.low_stock_threshold or delta < 0)
-        )
-        if crossed_into_low_stock:
+        was_low_stock = old_available <= old_threshold
+        is_low_stock = new_available <= inventory.low_stock_threshold
+        if not was_low_stock and is_low_stock:
             emit_low_stock_alert(inventory.id)
 
         record_audit_log(

@@ -3,9 +3,10 @@
 from decimal import Decimal, InvalidOperation
 
 from django.contrib.postgres.search import SearchQuery, SearchRank
-from django.db.models import Exists, F, Max, Min, OuterRef, Prefetch, Q
+from django.db.models import Count, Exists, F, Max, Min, OuterRef, Prefetch, Q, Sum
 
 from apps.vendors.models import VendorStatus
+from common.dates import parse_boundary_datetime
 
 from .models import (
     Brand,
@@ -116,11 +117,7 @@ def get_effective_category_attributes(category, *, active_only=True):
             if not is_target and not attr.inherit_to_children:
                 continue
 
-            options_list = [
-                opt
-                for opt in attr.options.all()
-                if (not active_only or opt.is_active)
-            ]
+            options_list = [opt for opt in attr.options.all() if (not active_only or opt.is_active)]
             existing = resolved_by_code.get(attr.code)
             if existing is not None and not options_list:
                 options_list = existing["resolved_options"]
@@ -211,7 +208,7 @@ def _coerce_attr_filter_value(raw_str, data_type=None):
     if data_type == "decimal":
         try:
             return float(Decimal(val))
-        except (InvalidOperation, ValueError):
+        except InvalidOperation, ValueError:
             return val
     if data_type == "multi_select":
         return [val]
@@ -244,7 +241,7 @@ def _apply_attribute_filters(qs, attr_filters, attr_type_map):
                     else:
                         try:
                             alts.append(float(Decimal(coerced)))
-                        except (InvalidOperation, ValueError):
+                        except InvalidOperation, ValueError:
                             pass
                 for candidate in alts:
                     value_q |= Q(specifications__contains={code: candidate}) | Q(
@@ -370,9 +367,9 @@ def list_public_products(
     if sort == "price_desc":
         return qs.order_by(F("min_price").desc(nulls_last=True), "id")
     if sort == "relevance" and search_query_obj is not None:
-        return qs.annotate(
-            search_rank=SearchRank(F("search_vector"), search_query_obj)
-        ).order_by("-search_rank", "-published_at", "id")
+        return qs.annotate(search_rank=SearchRank(F("search_vector"), search_query_obj)).order_by(
+            "-search_rank", "-published_at", "id"
+        )
 
     return qs.order_by("-published_at", "-created_at", "id")
 
@@ -382,19 +379,81 @@ def get_public_product_by_slug(slug):
     return list_public_products().filter(slug=slug).first()
 
 
-def list_vendor_offers(vendor, *, status_filter=None, moderation_filter=None):
-    """List commercial offers scoped strictly to a vendor."""
-    qs = (
-        VendorOffer.objects.select_related(
-            "vendor", "product_variant__product", "inventory"
-        )
-        .filter(vendor=vendor)
-    )
+def _parse_boundary_dt(raw_val, *, end_of_day=False):
+    return parse_boundary_datetime(raw_val, end_of_day=end_of_day)
+
+
+def list_vendor_offers(
+    vendor,
+    *,
+    status_filter=None,
+    moderation_filter=None,
+    query=None,
+    category_slug=None,
+    brand_slug=None,
+    in_stock=None,
+    created_after=None,
+    created_before=None,
+    updated_after=None,
+    updated_before=None,
+    sort=None,
+):
+    """List commercial offers scoped strictly to a vendor with search, filters, and sort."""
+    qs = VendorOffer.objects.select_related(
+        "vendor",
+        "product_variant__product__category",
+        "product_variant__product__brand",
+        "inventory",
+    ).filter(vendor=vendor)
     if status_filter:
         qs = qs.filter(status=status_filter)
     if moderation_filter:
         qs = qs.filter(moderation_status=moderation_filter)
-    return qs.order_by("-updated_at", "id")
+    if category_slug:
+        cat = Category.objects.filter(slug=category_slug).first()
+        if cat is None:
+            return qs.none()
+        qs = qs.filter(
+            Q(product_variant__product__category=cat)
+            | Q(product_variant__product__category__path__startswith=f"{cat.path}/")
+        )
+    if brand_slug:
+        qs = qs.filter(product_variant__product__brand__slug=brand_slug)
+    if in_stock is True:
+        qs = qs.filter(inventory__quantity_on_hand__gt=F("inventory__quantity_reserved"))
+    elif in_stock is False:
+        qs = qs.filter(inventory__quantity_on_hand__lte=F("inventory__quantity_reserved"))
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(vendor_sku__icontains=cleaned)
+                | Q(product_variant__product__slug__icontains=cleaned.lower())
+                | Q(product_variant__product__normalized_title__icontains=cleaned.lower())
+                | Q(product_variant__product__gtin__iexact=cleaned)
+                | Q(product_variant__product__mpn__iexact=cleaned)
+            )
+    if ca := _parse_boundary_dt(created_after, end_of_day=False):
+        qs = qs.filter(created_at__gte=ca)
+    if cb := _parse_boundary_dt(created_before, end_of_day=True):
+        qs = qs.filter(created_at__lte=cb)
+    if ua := _parse_boundary_dt(updated_after, end_of_day=False):
+        qs = qs.filter(updated_at__gte=ua)
+    if ub := _parse_boundary_dt(updated_before, end_of_day=True):
+        qs = qs.filter(updated_at__lte=ub)
+
+    sort_map = {
+        "price_asc": ("price", "id"),
+        "price_desc": ("-price", "id"),
+        "name_asc": ("product_variant__product__normalized_title", "id"),
+        "name_desc": ("-product_variant__product__normalized_title", "id"),
+        "sku_asc": ("vendor_sku", "id"),
+        "sku_desc": ("-vendor_sku", "id"),
+        "created_at_asc": ("created_at", "id"),
+        "created_at_desc": ("-created_at", "-id"),
+        "updated_at_desc": ("-updated_at", "id"),
+    }
+    return qs.order_by(*sort_map.get(sort, ("-updated_at", "id")))
 
 
 def get_vendor_offer(vendor, offer_uuid):
@@ -406,24 +465,135 @@ def get_vendor_offer(vendor, offer_uuid):
     )
 
 
-def list_vendor_inventory(vendor, *, low_stock_only=False):
-    """List Inventory rows strictly scoped to a vendor."""
-    qs = Inventory.objects.select_related(
-        "vendor_offer__product_variant__product"
-    ).filter(vendor=vendor)
+def get_vendor_inventory_overview(vendor):
+    """Compute vendor-scoped inventory totals and stock health counts cleanly."""
+    agg = Inventory.objects.filter(vendor=vendor).aggregate(
+        total_inventory_records=Count("id"),
+        total_on_hand=Sum("quantity_on_hand"),
+        total_reserved=Sum("quantity_reserved"),
+        low_stock_count=Count(
+            "id",
+            filter=Q(quantity_on_hand__lte=F("quantity_reserved") + F("low_stock_threshold")),
+        ),
+        out_of_stock_count=Count(
+            "id",
+            filter=Q(quantity_on_hand__lte=F("quantity_reserved")),
+        ),
+        in_stock_count=Count(
+            "id",
+            filter=Q(quantity_on_hand__gt=F("quantity_reserved")),
+        ),
+    )
+    total_on_hand = int(agg["total_on_hand"] or 0)
+    total_reserved = int(agg["total_reserved"] or 0)
+    return {
+        "total_inventory_records": int(agg["total_inventory_records"] or 0),
+        "total_on_hand": total_on_hand,
+        "total_reserved": total_reserved,
+        "total_available": max(0, total_on_hand - total_reserved),
+        "in_stock_count": int(agg["in_stock_count"] or 0),
+        "low_stock_count": int(agg["low_stock_count"] or 0),
+        "out_of_stock_count": int(agg["out_of_stock_count"] or 0),
+    }
+
+
+def list_vendor_inventory(
+    vendor,
+    *,
+    low_stock_only=False,
+    out_of_stock_only=False,
+    in_stock_only=False,
+    query=None,
+    product_uuid=None,
+    offer_uuid=None,
+    sort=None,
+):
+    """List Inventory rows strictly scoped to a vendor with search, filters, and sort."""
+    qs = (
+        Inventory.objects.select_related("vendor_offer__product_variant__product")
+        .filter(vendor=vendor)
+        .annotate(available_qty=F("quantity_on_hand") - F("quantity_reserved"))
+    )
     if low_stock_only:
-        qs = qs.filter(
-            quantity_on_hand__lte=F("quantity_reserved") + F("low_stock_threshold")
-        )
-    return qs.order_by("vendor_offer__vendor_sku", "id")
+        qs = qs.filter(quantity_on_hand__lte=F("quantity_reserved") + F("low_stock_threshold"))
+    if out_of_stock_only:
+        qs = qs.filter(quantity_on_hand__lte=F("quantity_reserved"))
+    if in_stock_only:
+        qs = qs.filter(quantity_on_hand__gt=F("quantity_reserved"))
+    if product_uuid:
+        qs = qs.filter(vendor_offer__product_variant__product__public_id=product_uuid)
+    if offer_uuid:
+        qs = qs.filter(vendor_offer__public_id=offer_uuid)
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(vendor_offer__vendor_sku__icontains=cleaned)
+                | Q(vendor_offer__product_variant__product__slug__icontains=cleaned.lower())
+                | Q(
+                    vendor_offer__product_variant__product__normalized_title__icontains=(
+                        cleaned.lower()
+                    )
+                )
+            )
+
+    sort_map = {
+        "sku_asc": ("vendor_offer__vendor_sku", "id"),
+        "sku_desc": ("-vendor_offer__vendor_sku", "id"),
+        "available_asc": ("available_qty", "id"),
+        "available_desc": ("-available_qty", "id"),
+        "updated_at_desc": ("-updated_at", "id"),
+    }
+    return qs.order_by(*sort_map.get(sort, ("vendor_offer__vendor_sku", "id")))
 
 
-def list_vendor_stock_movements(vendor, offer_uuid):
-    """List immutable StockMovement ledger for one vendor offer."""
+def get_vendor_inventory_item(vendor, offer_uuid):
+    """Retrieve one vendor-scoped Inventory record by VendorOffer public UUID."""
+    return (
+        Inventory.objects.select_related("vendor_offer__product_variant__product")
+        .filter(vendor=vendor, vendor_offer__public_id=offer_uuid)
+        .first()
+    )
+
+
+def list_vendor_stock_movements(
+    vendor,
+    offer_uuid=None,
+    *,
+    product_uuid=None,
+    movement_type=None,
+    reference_type=None,
+    reference_id=None,
+    created_after=None,
+    created_before=None,
+):
+    """List immutable StockMovement ledger scoped strictly to vendor with filters."""
+    qs = StockMovement.objects.select_related(
+        "actor", "inventory__vendor_offer__product_variant__product"
+    ).filter(vendor=vendor)
+    if offer_uuid:
+        qs = qs.filter(inventory__vendor_offer__public_id=offer_uuid)
+    if product_uuid:
+        qs = qs.filter(inventory__vendor_offer__product_variant__product__public_id=product_uuid)
+    if movement_type:
+        qs = qs.filter(movement_type=movement_type)
+    if reference_type:
+        qs = qs.filter(reference_type=reference_type)
+    if reference_id:
+        qs = qs.filter(reference_id=reference_id)
+    if ca := _parse_boundary_dt(created_after, end_of_day=False):
+        qs = qs.filter(created_at__gte=ca)
+    if cb := _parse_boundary_dt(created_before, end_of_day=True):
+        qs = qs.filter(created_at__lte=cb)
+    return qs.order_by("-created_at", "-id")
+
+
+def get_vendor_stock_movement(vendor, movement_uuid):
+    """Retrieve one StockMovement entry strictly scoped to vendor."""
     return (
         StockMovement.objects.select_related("actor", "inventory__vendor_offer")
-        .filter(vendor=vendor, inventory__vendor_offer__public_id=offer_uuid)
-        .order_by("-created_at", "-id")
+        .filter(vendor=vendor, public_id=movement_uuid)
+        .first()
     )
 
 
@@ -459,9 +629,9 @@ def list_vendor_product_proposals(vendor, *, status_filter=None):
 
 def get_vendor_product_proposal(vendor, product_uuid):
     """Retrieve one vendor-owned product proposal strictly scoped to vendor."""
-    return _product_detail_queryset().filter(
-        proposed_by_vendor=vendor, public_id=product_uuid
-    ).first()
+    return (
+        _product_detail_queryset().filter(proposed_by_vendor=vendor, public_id=product_uuid).first()
+    )
 
 
 def list_admin_products(*, moderation_status=None, category_uuid=None):

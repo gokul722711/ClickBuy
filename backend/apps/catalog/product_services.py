@@ -225,9 +225,10 @@ def update_admin_product(*, actor, product_uuid, data, request=None):
         brand = data["brand"] if "brand" in data else product.brand
         _validate_category_and_brand(category, brand)
 
-        if "slug" in data and Product.objects.filter(slug=data["slug"]).exclude(
-            pk=product.pk
-        ).exists():
+        if (
+            "slug" in data
+            and Product.objects.filter(slug=data["slug"]).exclude(pk=product.pk).exists()
+        ):
             raise CatalogServiceError(
                 f"Product slug '{data['slug']}' already exists.",
                 code="product_slug_exists",
@@ -368,9 +369,10 @@ def update_vendor_product_proposal(*, vendor, actor, product_uuid, data, request
         brand = data["brand"] if "brand" in data else product.brand
         _validate_category_and_brand(category, brand)
 
-        if "slug" in data and Product.objects.filter(slug=data["slug"]).exclude(
-            pk=product.pk
-        ).exists():
+        if (
+            "slug" in data
+            and Product.objects.filter(slug=data["slug"]).exclude(pk=product.pk).exists()
+        ):
             raise CatalogServiceError(
                 f"Product slug '{data['slug']}' already exists.",
                 code="product_slug_exists",
@@ -418,7 +420,7 @@ def update_vendor_product_proposal(*, vendor, actor, product_uuid, data, request
     return get_vendor_product_proposal(vendor, product_uuid)
 
 
-def submit_vendor_product_proposal(*, vendor, actor, product_uuid, request=None):
+def submit_vendor_product_proposal(*, vendor, actor, product_uuid, response_note="", request=None):
     """Validate completeness + duplicates and submit vendor proposal for moderation."""
     with transaction.atomic():
         product = (
@@ -469,6 +471,7 @@ def submit_vendor_product_proposal(*, vendor, actor, product_uuid, request=None)
             exclude_product_id=product.pk,
         )
 
+        cleaned_response = (response_note or "").strip()
         from_status = product.moderation_status
         product.moderation_status = ModerationStatus.PENDING_REVIEW
         product.save(update_fields=["moderation_status", "updated_at"])
@@ -478,6 +481,7 @@ def submit_vendor_product_proposal(*, vendor, actor, product_uuid, request=None)
             from_status=from_status,
             to_status=ModerationStatus.PENDING_REVIEW,
             action="submitted",
+            reason=cleaned_response,
             metadata={"vendor_public_id": str(vendor.public_id)},
         )
         record_audit_log(

@@ -107,6 +107,18 @@ class ShipmentCreateSerializer(serializers.Serializer):
     notes = serializers.CharField(required=False, allow_blank=True, default="")
 
 
+class ShipmentUpdateSerializer(serializers.Serializer):
+    """Permitted non-status metadata updates for an active vendor Shipment."""
+
+    carrier_name = serializers.CharField(max_length=120, required=False)
+    service_level = serializers.CharField(max_length=80, required=False)
+    tracking_number = serializers.CharField(max_length=120, required=False)
+    tracking_url = serializers.URLField(max_length=500, required=False, allow_blank=True)
+    estimated_delivery_start = serializers.DateField(required=False, allow_null=True)
+    estimated_delivery_end = serializers.DateField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
 class ShipmentEventCreateSerializer(serializers.Serializer):
     """Input payload for recording a manual tracking milestone."""
 
