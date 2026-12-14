@@ -463,3 +463,177 @@ def update_rbac_role(*, actor, role_uuid, data, request=None):
             request=request,
         )
     return Role.objects.prefetch_related("permissions").get(pk=role.pk)
+
+
+def suspend_customer_account(*, admin_user, user_uuid, reason, request=None):
+    """Suspend a customer account while protecting self-suspension and super administrators."""
+    cleaned_reason = (reason or "").strip()
+    if not cleaned_reason:
+        raise AccountServiceError(
+            "A suspension reason is required.",
+            code="reason_required",
+            status_code=400,
+            field="reason",
+        )
+    with transaction.atomic():
+        user = User.objects.select_for_update().filter(
+            public_id=user_uuid, customer_profile__isnull=False
+        ).first()
+        if user is None:
+            raise AccountServiceError(
+                "Customer account not found.", code="customer_not_found", status_code=404
+            )
+        if user.pk == admin_user.pk:
+            raise AccountServiceError(
+                "Administrators cannot suspend their own account.",
+                code="self_suspension_forbidden",
+                status_code=400,
+            )
+        if UserRole.objects.filter(
+            user=user,
+            is_active=True,
+            role__code="super_administrator",
+            role__scope=RBACScope.PLATFORM,
+        ).exists():
+            raise AccountServiceError(
+                "Cannot suspend an active Super Administrator via customer management.",
+                code="super_admin_protected",
+                status_code=403,
+            )
+        if not user.is_active:
+            raise AccountServiceError(
+                "Customer account is already inactive.",
+                code="already_inactive",
+                status_code=409,
+            )
+        user.is_active = False
+        user.save(update_fields=["is_active", "updated_at"])
+        record_audit_log(
+            actor=admin_user,
+            action="customer.suspended",
+            target_type="user",
+            target_id=user.public_id,
+            changes={"email": user.email, "reason": cleaned_reason},
+            request=request,
+        )
+    return user
+
+
+def reactivate_customer_account(*, admin_user, user_uuid, note="", request=None):
+    """Reactivate a suspended customer account."""
+    with transaction.atomic():
+        user = User.objects.select_for_update().filter(
+            public_id=user_uuid, customer_profile__isnull=False
+        ).first()
+        if user is None:
+            raise AccountServiceError(
+                "Customer account not found.", code="customer_not_found", status_code=404
+            )
+        if user.is_active:
+            raise AccountServiceError(
+                "Customer account is already active.",
+                code="already_active",
+                status_code=409,
+            )
+        user.is_active = True
+        user.save(update_fields=["is_active", "updated_at"])
+        record_audit_log(
+            actor=admin_user,
+            action="customer.reactivated",
+            target_type="user",
+            target_id=user.public_id,
+            changes={"email": user.email, "note": (note or "").strip()},
+            request=request,
+        )
+    return user
+
+
+def assign_user_role(*, actor, user_uuid, role_code, request=None):
+    """Assign a platform or customer RBAC role to a user (platform.rbac.manage)."""
+    with transaction.atomic():
+        target_user = User.objects.select_for_update().filter(public_id=user_uuid).first()
+        if target_user is None:
+            raise AccountServiceError("User not found.", code="user_not_found", status_code=404)
+        role = Role.objects.filter(
+            code=role_code,
+            scope__in=[RBACScope.PLATFORM, RBACScope.CUSTOMER],
+            is_active=True,
+        ).first()
+        if role is None:
+            raise AccountServiceError(
+                f"Invalid platform/customer role '{role_code}'.",
+                code="invalid_role_code",
+                status_code=400,
+                field="role_code",
+            )
+        user_role, created = UserRole.objects.get_or_create(
+            user=target_user,
+            role=role,
+            defaults={"assigned_by": actor, "is_active": True},
+        )
+        if not created and not user_role.is_active:
+            user_role.is_active = True
+            user_role.assigned_by = actor
+            user_role.save(update_fields=["is_active", "assigned_by", "updated_at"])
+        record_audit_log(
+            actor=actor,
+            action="rbac.user_role_assigned",
+            target_type="user",
+            target_id=target_user.public_id,
+            changes={"email": target_user.email, "role_code": role.code, "scope": role.scope},
+            request=request,
+        )
+    return user_role
+
+
+def revoke_user_role(*, actor, user_uuid, role_uuid, request=None):
+    """Revoke an assigned platform or customer RBAC role while protecting last super admin."""
+    with transaction.atomic():
+        target_user = User.objects.select_for_update().filter(public_id=user_uuid).first()
+        if target_user is None:
+            raise AccountServiceError("User not found.", code="user_not_found", status_code=404)
+        assignment = (
+            UserRole.objects.select_for_update(of=("self",))
+            .select_related("role")
+            .filter(user=target_user, role__public_id=role_uuid, is_active=True)
+            .first()
+        )
+        if assignment is None:
+            raise AccountServiceError(
+                "Active role assignment not found for user.",
+                code="user_role_not_found",
+                status_code=404,
+            )
+        if assignment.role.code == "super_administrator":
+            if target_user.pk == actor.pk:
+                raise AccountServiceError(
+                    "Administrators cannot revoke their own super_administrator role.",
+                    code="self_demotion_forbidden",
+                    status_code=400,
+                )
+            other_admins = (
+                UserRole.objects.filter(
+                    role__code="super_administrator",
+                    role__scope=RBACScope.PLATFORM,
+                    is_active=True,
+                    user__is_active=True,
+                )
+                .exclude(user=target_user)
+                .exists()
+            )
+            if not other_admins:
+                raise AccountServiceError(
+                    "Platform must retain at least one active super_administrator.",
+                    code="last_super_admin_protected",
+                    status_code=400,
+                )
+        assignment.is_active = False
+        assignment.save(update_fields=["is_active", "updated_at"])
+        record_audit_log(
+            actor=actor,
+            action="rbac.user_role_revoked",
+            target_type="user",
+            target_id=target_user.public_id,
+            changes={"email": target_user.email, "role_code": assignment.role.code},
+            request=request,
+        )

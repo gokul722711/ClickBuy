@@ -1,10 +1,48 @@
 """Read-only selectors for accounts, customer profiles, addresses, preferences, and RBAC."""
 
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 
-from .models import Address, Permission, Role
+from .models import Address, CustomerProfile, Permission, Role
 
 User = get_user_model()
+
+
+def list_admin_customers(*, query=None, is_active=None, is_email_verified=None):
+    """List registered customer accounts for platform administrator oversight."""
+    qs = (
+        CustomerProfile.objects.select_related("user")
+        .prefetch_related("user__user_roles__role")
+        .all()
+        .order_by("-user__date_joined", "-id")
+    )
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(user__email__icontains=cleaned)
+                | Q(user__full_name__icontains=cleaned)
+                | Q(phone_number__icontains=cleaned)
+            )
+    if is_active is True:
+        qs = qs.filter(user__is_active=True)
+    elif is_active is False:
+        qs = qs.filter(user__is_active=False)
+    if is_email_verified is True:
+        qs = qs.filter(user__is_email_verified=True)
+    elif is_email_verified is False:
+        qs = qs.filter(user__is_email_verified=False)
+    return qs
+
+
+def get_admin_customer(user_uuid):
+    """Retrieve one registered customer account + safe order summary by User public UUID."""
+    return (
+        CustomerProfile.objects.select_related("user")
+        .prefetch_related("user__user_roles__role")
+        .filter(user__public_id=user_uuid)
+        .first()
+    )
 
 
 def get_customer_auth_context(user):

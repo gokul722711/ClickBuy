@@ -9,6 +9,13 @@ from .portal_views import (
     VendorOperationalStatusView,
     VendorProfileView,
 )
+from .reporting_views import (
+    VendorDashboardSummaryReportView,
+    VendorFinanceReportView,
+    VendorOrderReportView,
+    VendorProductReportView,
+    VendorSalesReportView,
+)
 
 urlpatterns = [
     path("profile/", VendorProfileView.as_view(), name="vendor-r08-profile"),
@@ -23,5 +30,30 @@ urlpatterns = [
         "members/<uuid:membership_uuid>/",
         VendorMemberDetailView.as_view(),
         name="vendor-r08-member-detail",
+    ),
+    path(
+        "reports/summary/",
+        VendorDashboardSummaryReportView.as_view(),
+        name="vendor-r08-report-summary",
+    ),
+    path(
+        "reports/sales/",
+        VendorSalesReportView.as_view(),
+        name="vendor-r08-report-sales",
+    ),
+    path(
+        "reports/orders/",
+        VendorOrderReportView.as_view(),
+        name="vendor-r08-report-orders",
+    ),
+    path(
+        "reports/products/",
+        VendorProductReportView.as_view(),
+        name="vendor-r08-report-products",
+    ),
+    path(
+        "reports/finance/",
+        VendorFinanceReportView.as_view(),
+        name="vendor-r08-report-finance",
     ),
 ]

@@ -4,7 +4,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -1130,11 +1130,20 @@ def remove_vendor_member(*, vendor, actor, membership_uuid, request=None):
         )
 
 
-def list_admin_vendors(status_filter=None):
-    """List vendors for platform administrator governance."""
+def list_admin_vendors(status_filter=None, query=None):
+    """List vendors for platform administrator governance with search and status filters."""
     qs = Vendor.objects.all().order_by("name")
     if status_filter:
         qs = qs.filter(status=status_filter)
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(name__icontains=cleaned)
+                | Q(slug__icontains=cleaned.lower())
+                | Q(legal_name__icontains=cleaned)
+                | Q(business_email__icontains=cleaned)
+            )
     return qs
 
 

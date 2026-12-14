@@ -23,6 +23,7 @@ urlpatterns = [
     path("api/v1/admin/", include("apps.accounts.admin_urls")),
     path("api/v1/admin/", include("apps.catalog.admin_urls")),
     path("api/v1/admin/", include("apps.orders.admin_urls")),
+    path("api/v1/admin/", include("apps.shipping.admin_urls")),
     path("api/v1/admin/vendors/", include("apps.vendors.admin_vendor_urls")),
     path("api/v1/admin/vendor-applications/", include("apps.vendors.admin_urls")),
 ]

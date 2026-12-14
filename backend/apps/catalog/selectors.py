@@ -634,13 +634,35 @@ def get_vendor_product_proposal(vendor, product_uuid):
     )
 
 
-def list_admin_products(*, moderation_status=None, category_uuid=None):
-    """List canonical products and vendor proposals for platform administration."""
+def list_admin_products(
+    *,
+    moderation_status=None,
+    category_uuid=None,
+    query=None,
+    is_active=None,
+    proposed_only=False,
+):
+    """List canonical products and vendor proposals with search & filter for platform admin."""
     qs = _product_detail_queryset().all()
     if moderation_status:
         qs = qs.filter(moderation_status=moderation_status)
     if category_uuid:
         qs = qs.filter(category__public_id=category_uuid)
+    if is_active is True:
+        qs = qs.filter(is_active=True)
+    elif is_active is False:
+        qs = qs.filter(is_active=False)
+    if proposed_only:
+        qs = qs.filter(proposed_by_vendor__isnull=False)
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(normalized_title__icontains=cleaned.lower())
+                | Q(slug__icontains=cleaned.lower())
+                | Q(gtin__iexact=cleaned)
+                | Q(mpn__iexact=cleaned)
+            )
     return qs.order_by("-updated_at", "-id")
 
 

@@ -1,11 +1,13 @@
 """Views and serializers for platform i18n configuration and admin audit logs."""
 
 from django.conf import settings
+from django.db.models import Q
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .dates import parse_boundary_datetime
 from .models import AuditLog
 from .permissions import HasPlatformPermission
 
@@ -90,6 +92,10 @@ class AdminAuditLogListView(APIView):
         action = request.query_params.get("action")
         target_type = request.query_params.get("target_type")
         target_id = request.query_params.get("target_id")
+        actor_email = request.query_params.get("actor_email")
+        query = request.query_params.get("q")
+        created_after = request.query_params.get("created_after")
+        created_before = request.query_params.get("created_before")
 
         if action:
             queryset = queryset.filter(action=action)
@@ -97,6 +103,21 @@ class AdminAuditLogListView(APIView):
             queryset = queryset.filter(target_type=target_type)
         if target_id:
             queryset = queryset.filter(target_id=target_id)
+        if actor_email:
+            queryset = queryset.filter(actor__email__icontains=actor_email.strip())
+        if query:
+            cleaned = query.strip()
+            if cleaned:
+                queryset = queryset.filter(
+                    Q(action__icontains=cleaned)
+                    | Q(target_type__icontains=cleaned)
+                    | Q(target_id__icontains=cleaned)
+                    | Q(actor__email__icontains=cleaned)
+                )
+        if ca := parse_boundary_datetime(created_after, end_of_day=False):
+            queryset = queryset.filter(created_at__gte=ca)
+        if cb := parse_boundary_datetime(created_before, end_of_day=True):
+            queryset = queryset.filter(created_at__lte=cb)
 
         paginator_class = api_settings.DEFAULT_PAGINATION_CLASS
         paginator = paginator_class()

@@ -232,7 +232,12 @@ erDiagram
 | `POST` | `/api/v1/vendors/invitations/{membership_uuid}/accept/` | Accept a pending vendor staff invitation (intended user only) | Authenticated (Recipient) |
 | `POST` | `/api/v1/vendors/invitations/{membership_uuid}/decline/` | Decline a pending vendor staff invitation (intended user only) | Authenticated (Recipient) |
 | `GET` | `/api/v1/admin/vendors/{vendor_uuid}/history/` | Admin view of vendor operational status & lifecycle audit history | Admin RBAC (`platform.vendors.review`) |
-| `GET` | `/api/v1/vendor/reports/summary/` | *(Batch 2 — Deferred)* Vendor sales, order totals & refund analytics summary | Vendor RBAC (`vendor.finance.view`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/reports/summary/` | Vendor dashboard operational & financial summary (gross/refund/net sales, counts, inventory health) | Vendor RBAC (`vendor.finance.view`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/reports/sales/` | Date-filtered sales analytics (`daily`/`weekly`/`monthly`, `?start_date=`, `?end_date=`) | Vendor RBAC (`vendor.finance.view`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/reports/orders/` | Order & fulfillment status distributions and recent vendor sub-orders | Vendor RBAC (`vendor.orders.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/reports/products/` | Best-selling offer/SKU units & snapshot revenue analytics | Vendor RBAC (`vendor.products.manage`) |
+| `GET` | `/api/v1/vendors/{vendor_uuid}/reports/finance/` | Payment status breakdown, refund totals & net sales summary (non-commission) | Vendor RBAC (`vendor.finance.view`) |
+| `GET` | `/api/v1/vendor/reports/summary/` | Legacy portal-context vendor dashboard summary (backwards-compatible) | Vendor RBAC (`vendor.finance.view`) |
 
 #### 5. Categories & Attributes
 | Method | Endpoint | Purpose | Auth |
@@ -357,14 +362,24 @@ erDiagram
 #### 14. Administration (`/api/v1/admin/` + Django Admin)
 | Method | Endpoint | Purpose | Auth |
 |---|---|---|---|
-| `GET` | `/api/v1/admin/orders/` | List all parent & vendor sub-orders (`?status=`, `?payment_status=`) | Admin RBAC (`platform.orders.view`) |
+| `GET` | `/api/v1/admin/dashboard/` | Domain-scoped platform admin KPI overview (filters `customers`/`vendors`/`catalogue`/`orders`/`sales` by held RBAC permissions; `?start_date=`, `?end_date=`) | Admin RBAC (domain-scoped `platform.*`) |
+| `GET` | `/api/v1/admin/customers/` | List customer accounts (`?q=`, `?is_active=`, `?is_email_verified=`) | Admin RBAC (`platform.customers.view`) |
+| `GET` | `/api/v1/admin/customers/{user_uuid}/` | Retrieve safe customer detail, addresses, roles & order summary | Admin RBAC (`platform.customers.view`) |
+| `POST` | `/api/v1/admin/customers/{user_uuid}/suspend/` | Suspend customer account with required reason & `AuditLog` entry (protects self & active super admins) | Admin RBAC (`platform.customers.manage`) |
+| `POST` | `/api/v1/admin/customers/{user_uuid}/reactivate/` | Reactivate customer account with `AuditLog` entry | Admin RBAC (`platform.customers.manage`) |
+| `GET/POST` | `/api/v1/admin/users/{user_uuid}/roles/` | List or assign platform-scoped `UserRole` (`role_code`/`role_public_id`; rejects vendor-scoped roles) | Admin RBAC (`platform.rbac.manage`) |
+| `DELETE` | `/api/v1/admin/users/{user_uuid}/roles/{role_uuid}/` | Revoke platform-scoped `UserRole` (blocks self-demotion & removing last `super_administrator`) | Admin RBAC (`platform.rbac.manage`) |
+| `GET` | `/api/v1/admin/orders/` | List all parent & vendor sub-orders (`?status=`, `?payment_status=`, `?q=`, `?created_after=`, `?created_before=`) | Admin RBAC (`platform.orders.view`) |
 | `GET` | `/api/v1/admin/orders/{order_uuid}/` | Retrieve full order detail for platform admin monitoring | Admin RBAC (`platform.orders.view`) |
 | `POST` | `/api/v1/admin/orders/sub-orders/{vendor_order_uuid}/cancel/` | Platform-admin pre-dispatch sub-order cancellation override | Admin RBAC (`platform.orders.manage`) |
+| `GET` | `/api/v1/admin/shipments/` | Monitor vendor shipments (`?status=`, `?vendor_public_id=`, `?order_number=`, `?carrier_name=`, `?tracking_number=`) | Admin RBAC (`platform.orders.view`) |
 | `GET` | `/api/v1/admin/returns/` | List all customer return requests across vendors | Admin RBAC (`platform.orders.view`) |
 | `GET` | `/api/v1/admin/returns/{return_uuid}/` | Retrieve single return request for admin oversight | Admin RBAC (`platform.orders.view`) |
 | `POST` | `/api/v1/admin/returns/{return_uuid}/decision/` | Admin return approval/rejection override | Admin RBAC (`platform.orders.manage`) |
 | `GET` | `/api/v1/admin/refunds/` | List simulated `RefundRecord` history | Admin RBAC (`platform.finance.view`) |
 | `POST` | `/api/v1/admin/orders/sub-orders/{vendor_order_uuid}/refunds/` | Issue idempotent simulated full or partial refund | Admin RBAC (`platform.orders.manage`) |
+| `GET` | `/api/v1/admin/vendors/` | List approved/suspended marketplace vendors (`?status=`, `?q=`) | Admin RBAC (`platform.vendors.review`) |
+| `GET` | `/api/v1/admin/vendors/{vendor_uuid}/members/` | List vendor memberships & roles for administrative oversight | Admin RBAC (`platform.vendors.review`) |
 | `GET` | `/api/v1/admin/vendor-applications/` | List onboarding applications (`?status=`) | Admin RBAC (`platform.vendors.review`) |
 | `GET` | `/api/v1/admin/vendor-applications/{uuid}/` | Retrieve full application, docs & history | Admin RBAC (`platform.vendors.review`) |
 | `POST` | `/api/v1/admin/vendor-applications/{uuid}/review/` | Move `SUBMITTED` -> `UNDER_REVIEW` | Admin RBAC (`platform.vendors.review`) |
@@ -375,9 +390,9 @@ erDiagram
 | `CRUD` | `/api/v1/admin/categories/`, `/brands/`, `/attributes/` | Manage category hierarchy, brands & attribute schemas | Admin RBAC |
 | `POST` | `/api/v1/admin/products/{id}/moderate/` | Approve/reject/merge canonical products & offers | Admin RBAC |
 | `CRUD` | `/api/v1/admin/homepage-sections/` | Configure marketplace homepage content & featured sections | Admin RBAC |
-| `CRUD` | `/api/v1/admin/roles/` | Configure RBAC roles and permissions | Admin RBAC (`Super Administrator`) |
-| `GET` | `/api/v1/admin/reports/summary/` | Basic operational marketplace reports | Admin RBAC |
-| `GET` | `/api/v1/admin/audit-logs/` | Query immutable `AuditLog` entries | Admin RBAC |
+| `CRUD` | `/api/v1/admin/roles/` | Configure RBAC roles and permissions | Admin RBAC (`platform.rbac.manage`) |
+| `GET` | `/api/v1/admin/settings/` | Retrieve baseline marketplace & unresolved `P-*` policy configuration | Admin RBAC (`platform.settings.manage`) |
+| `GET` | `/api/v1/admin/audit-logs/` | Query immutable `AuditLog` entries (`?action=`, `?actor_email=`, `?target_type=`, `?q=`, `?created_after=`, `?created_before=`) | Admin RBAC (`platform.audit.view`) |
 | `GET` | `/api/v1/health/` | Health/readiness check (PostgreSQL + Redis/Valkey) | Public |
 
 ---

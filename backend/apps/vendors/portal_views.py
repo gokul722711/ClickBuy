@@ -262,7 +262,10 @@ class AdminVendorListView(APIView):
     required_platform_permission = "platform.vendors.review"
 
     def get(self, request):
-        vendors = list_admin_vendors(status_filter=request.query_params.get("status"))
+        vendors = list_admin_vendors(
+            status_filter=request.query_params.get("status"),
+            query=request.query_params.get("q"),
+        )
         return Response(
             {"results": VendorProfileSerializer(vendors, many=True).data},
             status=status.HTTP_200_OK,
@@ -353,3 +356,37 @@ class AdminVendorStatusHistoryView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
         return Response(get_vendor_operational_status(vendor), status=status.HTTP_200_OK)
+
+
+class AdminVendorMemberListView(APIView):
+    """List vendor team members for platform administrators (platform.vendors.review)."""
+
+    permission_classes = [IsAuthenticated, HasPlatformPermission]
+    required_platform_permission = "platform.vendors.review"
+
+    def get(self, request, vendor_uuid):
+        vendor = get_admin_vendor(vendor_uuid)
+        if vendor is None:
+            return Response(
+                {
+                    "error": {
+                        "code": "vendor_not_found",
+                        "message": "Vendor not found.",
+                        "details": {},
+                    }
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        members = list_vendor_members(
+            vendor,
+            status_filter=request.query_params.get("status"),
+            role_code=request.query_params.get("role_code"),
+        )
+        return Response(
+            {
+                "results": VendorMemberReadSerializer(
+                    members, many=True, context={"language": request.LANGUAGE_CODE}
+                ).data
+            },
+            status=status.HTTP_200_OK,
+        )

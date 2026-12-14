@@ -476,9 +476,18 @@ class AdminProductListCreateView(APIView):
     required_platform_permission = "platform.catalog.manage"
 
     def get(self, request):
+        active_raw = request.query_params.get("is_active")
+        is_active = (
+            active_raw.lower() == "true"
+            if active_raw and active_raw.lower() in {"true", "false"}
+            else None
+        )
         qs = list_admin_products(
             moderation_status=request.query_params.get("moderation_status"),
             category_uuid=request.query_params.get("category"),
+            query=request.query_params.get("q"),
+            is_active=is_active,
+            proposed_only=request.query_params.get("proposed_only", "").lower() == "true",
         )
         return _paginate_and_respond(self, request, qs, AdminProductReadSerializer)
 

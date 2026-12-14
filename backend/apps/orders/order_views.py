@@ -472,9 +472,13 @@ class AdminOrderListView(generics.ListAPIView):
     serializer_class = OrderListSerializer
 
     def get_queryset(self):
+        params = self.request.query_params
         return list_admin_orders(
-            status_filter=self.request.query_params.get("status"),
-            payment_status=self.request.query_params.get("payment_status"),
+            status_filter=params.get("status"),
+            payment_status=params.get("payment_status"),
+            query=params.get("q"),
+            created_after=params.get("created_after"),
+            created_before=params.get("created_before"),
         )
 
 

@@ -81,3 +81,44 @@ def list_customer_order_shipments(user, order_uuid):
         )
         .order_by("-created_at", "-id")
     )
+
+
+def list_admin_shipments(
+    *,
+    status_filter=None,
+    carrier_name=None,
+    tracking_number=None,
+    query=None,
+    created_after=None,
+    created_before=None,
+):
+    """Return all platform Shipments across vendors for Super Admin oversight."""
+    qs = (
+        Shipment.objects.all()
+        .select_related("vendor_order__parent_order", "vendor")
+        .prefetch_related(
+            Prefetch("events", queryset=ShipmentEvent.objects.order_by("occurred_at", "id"))
+        )
+        .order_by("-created_at", "-id")
+    )
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    if carrier_name:
+        qs = qs.filter(carrier_name__icontains=carrier_name.strip())
+    if tracking_number:
+        qs = qs.filter(tracking_number__icontains=tracking_number.strip())
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(shipment_number__icontains=cleaned)
+                | Q(tracking_number__icontains=cleaned)
+                | Q(carrier_name__icontains=cleaned)
+                | Q(vendor_order__sub_order_number__icontains=cleaned)
+                | Q(vendor_order__parent_order__order_number__icontains=cleaned)
+            )
+    if ca := parse_boundary_datetime(created_after, end_of_day=False):
+        qs = qs.filter(created_at__gte=ca)
+    if cb := parse_boundary_datetime(created_before, end_of_day=True):
+        qs = qs.filter(created_at__lte=cb)
+    return qs

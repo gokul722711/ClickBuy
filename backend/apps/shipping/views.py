@@ -5,11 +5,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from common.permissions import IsVendorMemberWithPermission
+from common.permissions import HasPlatformPermission, IsVendorMemberWithPermission
 
 from .selectors import (
     get_vendor_shipment,
     get_vendor_shipping_profile,
+    list_admin_shipments,
     list_vendor_shipment_events,
     list_vendor_shipments,
 )
@@ -222,4 +223,23 @@ class VendorShipmentEventCreateView(APIView):
                 "event": ShipmentEventSerializer(event).data,
             },
             status=status.HTTP_201_CREATED,
+        )
+
+
+class AdminShipmentListView(generics.ListAPIView):
+    """List and filter shipments across all vendors for platform administration."""
+
+    permission_classes = [IsAuthenticated, HasPlatformPermission]
+    required_platform_permission = "platform.orders.view"
+    serializer_class = ShipmentSerializer
+
+    def get_queryset(self):
+        params = self.request.query_params
+        return list_admin_shipments(
+            status_filter=params.get("status"),
+            carrier_name=params.get("carrier_name"),
+            tracking_number=params.get("tracking_number"),
+            query=params.get("q"),
+            created_after=params.get("created_after"),
+            created_before=params.get("created_before"),
         )

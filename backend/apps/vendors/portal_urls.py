@@ -9,6 +9,7 @@ from .portal_views import (
     VendorOperationalStatusView,
     VendorProfileView,
 )
+from .reporting_views import VendorDashboardSummaryReportView
 
 urlpatterns = [
     path("profile/", VendorProfileView.as_view(), name="vendor-profile"),
@@ -19,5 +20,10 @@ urlpatterns = [
         "members/<uuid:membership_uuid>/",
         VendorMemberDetailView.as_view(),
         name="vendor-member-detail",
+    ),
+    path(
+        "reports/summary/",
+        VendorDashboardSummaryReportView.as_view(),
+        name="vendor-report-summary",
     ),
 ]

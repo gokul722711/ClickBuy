@@ -211,8 +211,10 @@ def get_vendor_return(vendor, return_uuid):
     return list_vendor_returns(vendor).filter(public_id=return_uuid).first()
 
 
-def list_admin_orders(*, status_filter=None, payment_status=None):
-    """Return all platform orders for platform admin oversight."""
+def list_admin_orders(
+    *, status_filter=None, payment_status=None, query=None, created_after=None, created_before=None
+):
+    """Return all platform orders for platform admin oversight with search & date filters."""
     qs = (
         Order.objects.all()
         .select_related("user", "checkout_submission")
@@ -223,13 +225,24 @@ def list_admin_orders(*, status_filter=None, payment_status=None):
             ),
             Prefetch("refunds", queryset=RefundRecord.objects.order_by("-created_at", "-id")),
         )
-        .order_by("-created_at", "-id")
     )
     if status_filter:
         qs = qs.filter(status=status_filter)
     if payment_status:
         qs = qs.filter(payment_status=payment_status)
-    return qs
+    if query:
+        cleaned = query.strip()
+        if cleaned:
+            qs = qs.filter(
+                Q(order_number__icontains=cleaned)
+                | Q(user__email__icontains=cleaned)
+                | Q(vendor_orders__sub_order_number__icontains=cleaned)
+            )
+    if ca := parse_boundary_datetime(created_after, end_of_day=False):
+        qs = qs.filter(created_at__gte=ca)
+    if cb := parse_boundary_datetime(created_before, end_of_day=True):
+        qs = qs.filter(created_at__lte=cb)
+    return qs.distinct().order_by("-created_at", "-id")
 
 
 def get_admin_order(order_uuid):
