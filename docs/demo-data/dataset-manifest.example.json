@@ -1,0 +1,293 @@
+{
+  "$schema": "https://clickbuy.local/schemas/demo-dataset-manifest.schema.json",
+  "manifest_version": "1.1.0",
+  "dataset_batch_id": "clickbuy-demo-v1",
+  "status": "proposed_example_only",
+  "description": "Stage 1.1 corrected example dataset manifest for ClickBuy demo environment (100 vendors, 700 canonical products, 1,000 offers, strict metadata/image license separation). Planning artifact only.",
+  "locale_defaults": {
+    "country": "IN",
+    "currency": "INR",
+    "language": "en",
+    "timezone": "Asia/Kolkata"
+  },
+  "data_classifications": {
+    "real_public_source": "Publicly accessible catalog records/images retrieved from open feeds under verified ODbL/DbCL/CC BY-SA or Open Icecat sponsoring-brand licenses.",
+    "public_dataset_derived": "Records derived from open structured dataset metadata (mapped to ClickBuy categories & fictional house brands, excluding unverified third-party image files).",
+    "synthetic": "Fictional vendors, customer personas, RFC 2606 emails, placeholder registration IDs, SKUs, stock levels, synthetic attributes, Pillow renders, and Stage 3 simulated orders/payments."
+  },
+  "vendor_distribution": {
+    "total_vendors": 100,
+    "target_offers_per_vendor": 10,
+    "total_target_offers": 1000,
+    "vendor_status_mix": {
+      "approved_remaining": 98,
+      "approved_then_suspended_qa": 2
+    },
+    "onboarding_queue_demo_applicants": {
+      "submitted_or_under_review_or_info_requested": 4,
+      "rejected_history": 2,
+      "offers_created": 0
+    },
+    "vertical_allocation": [
+      {
+        "root_category_slug": "electronics",
+        "vendor_count": 50,
+        "target_offers": 500,
+        "subcategories": [
+          { "slug": "electronics-smartphones-accessories", "vendors": 7, "target_offers": 70, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-laptops-notebooks", "vendors": 6, "target_offers": 60, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-tablets-ereaders", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-televisions-monitors", "vendors": 5, "target_offers": 50, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-audio-headphones-speakers", "vendors": 6, "target_offers": 60, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-cameras-photography", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-computer-peripherals", "vendors": 6, "target_offers": 60, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-home-appliances", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-networking-smart-home", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false },
+          { "slug": "electronics-gaming-consoles-gear", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false }
+        ]
+      },
+      {
+        "root_category_slug": "clothing-apparel",
+        "vendor_count": 12,
+        "target_offers": 120,
+        "subcategories": [
+          { "slug": "clothing-mens-apparel", "vendors": 5, "target_offers": 50, "verified_in_repo_before_stage2": false },
+          { "slug": "clothing-womens-apparel", "vendors": 5, "target_offers": 50, "verified_in_repo_before_stage2": false },
+          { "slug": "clothing-kids-apparel", "vendors": 2, "target_offers": 20, "verified_in_repo_before_stage2": false }
+        ]
+      },
+      {
+        "root_category_slug": "footwear",
+        "vendor_count": 8,
+        "target_offers": 80,
+        "subcategories": [
+          { "slug": "footwear-running-sports", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false },
+          { "slug": "footwear-casual-sneakers", "vendors": 2, "target_offers": 20, "verified_in_repo_before_stage2": false },
+          { "slug": "footwear-formal-ethnic", "vendors": 2, "target_offers": 20, "verified_in_repo_before_stage2": false }
+        ]
+      },
+      {
+        "root_category_slug": "beauty-cosmetics",
+        "vendor_count": 8,
+        "target_offers": 80,
+        "subcategories": [
+          { "slug": "beauty-skincare", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false },
+          { "slug": "beauty-haircare-fragrance", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false }
+        ]
+      },
+      {
+        "root_category_slug": "home-kitchen",
+        "vendor_count": 8,
+        "target_offers": 80,
+        "subcategories": [
+          { "slug": "home-kitchen-appliances", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false },
+          { "slug": "home-cookware-living", "vendors": 4, "target_offers": 40, "verified_in_repo_before_stage2": false }
+        ]
+      },
+      {
+        "root_category_slug": "sports-fitness",
+        "vendor_count": 6,
+        "target_offers": 60,
+        "subcategories": [
+          { "slug": "sports-fitness-equipment", "vendors": 3, "target_offers": 30, "verified_in_repo_before_stage2": false },
+          { "slug": "sports-outdoor-team", "vendors": 3, "target_offers": 30, "verified_in_repo_before_stage2": false }
+        ]
+      },
+      {
+        "root_category_slug": "watches-bags-accessories",
+        "vendor_count": 4,
+        "target_offers": 40,
+        "subcategories": [
+          { "slug": "accessories-watches", "vendors": 2, "target_offers": 20, "verified_in_repo_before_stage2": false },
+          { "slug": "accessories-bags-luggage", "vendors": 2, "target_offers": 20, "verified_in_repo_before_stage2": false }
+        ]
+      },
+      {
+        "root_category_slug": "grocery-lifestyle",
+        "vendor_count": 4,
+        "target_offers": 40,
+        "subcategories": [
+          { "slug": "grocery-pantry-beverages", "vendors": 2, "target_offers": 20, "verified_in_repo_before_stage2": false },
+          { "slug": "grocery-snacks-staples", "vendors": 2, "target_offers": 20, "verified_in_repo_before_stage2": false }
+        ]
+      }
+    ]
+  },
+  "catalogue_targets": {
+    "canonical_products_total": 700,
+    "approved_offer_bearing_products": 660,
+    "moderation_queue_zero_offer_products": 40,
+    "canonical_variants_estimated": 1006,
+    "vendor_offers_total": 1000,
+    "multi_vendor_overlap_strategy": {
+      "exclusive_single_vendor_approved": { "canonical_products": 440, "offers_per_product": 1, "total_offers": 440 },
+      "dual_vendor_approved": { "canonical_products": 140, "offers_per_product": 2, "total_offers": 280 },
+      "tri_vendor_approved": { "canonical_products": 40, "offers_per_product": 3, "total_offers": 120 },
+      "quad_vendor_approved": { "canonical_products": 40, "offers_per_product": 4, "total_offers": 160 },
+      "non_offer_moderation_pool": { "canonical_products": 40, "offers_per_product": 0, "total_offers": 0 }
+    },
+    "product_moderation_status_mix": {
+      "approved": 660,
+      "pending_review": 15,
+      "changes_requested": 10,
+      "draft": 5,
+      "rejected": 6,
+      "suspended": 4
+    },
+    "offer_status_and_stock_mix": {
+      "out_of_stock_included_inside_active": true,
+      "active_in_stock": 880,
+      "active_out_of_stock": 20,
+      "paused": 40,
+      "draft": 30,
+      "suspended": 20,
+      "archived": 10
+    }
+  },
+  "data_sources": [
+    {
+      "source_id": "synthetic_and_pillow_studio",
+      "name": "ClickBuy Synthetic Generator & Pillow Studio / Verified CC0 Assets",
+      "url": null,
+      "metadata_approval_status": "verified",
+      "image_approval_status": "verified",
+      "metadata_license": "Internal project-generated synthetic data",
+      "image_license": "Internal Pillow procedural WebP renders / verified CC0 public-domain photos",
+      "attribution_required": false,
+      "allow_image_download": true,
+      "classification": "synthetic",
+      "target_verticals": [
+        "electronics",
+        "clothing-apparel",
+        "footwear",
+        "beauty-cosmetics",
+        "home-kitchen",
+        "sports-fitness",
+        "watches-bags-accessories",
+        "grocery-lifestyle"
+      ],
+      "expected_canonical_records": 307,
+      "notes": "Primary verified asset source; supplies complete category-conformant specs, synthetic house brands, and Pillow-verified WebP imagery whenever external feeds lack clear commercial image rights."
+    },
+    {
+      "source_id": "open_icecat",
+      "name": "Open Icecat Product Catalog",
+      "url": "https://icecat.com",
+      "metadata_approval_status": "conditional",
+      "image_approval_status": "conditional",
+      "metadata_license": "Open Icecat Open Content License (free registration; sponsoring brands only)",
+      "image_license": "Open Icecat Open Content License (sponsoring brands only; full-Icecat excluded)",
+      "attribution_required": true,
+      "allow_image_download": true,
+      "classification": "real_public_source",
+      "target_verticals": ["electronics"],
+      "expected_canonical_records": 150,
+      "notes": "Conditional on free registration and runtime verification that each OEM/MPN participates in Open Icecat; skips non-sponsoring items cleanly."
+    },
+    {
+      "source_id": "open_beauty_facts",
+      "name": "Open Beauty Facts",
+      "url": "https://world.openbeautyfacts.org",
+      "metadata_approval_status": "conditional",
+      "image_approval_status": "conditional",
+      "metadata_license": "ODbL 1.0 / DbCL 1.0",
+      "image_license": "CC BY-SA 3.0 (contributor photos only)",
+      "attribution_required": true,
+      "allow_image_download": true,
+      "classification": "real_public_source",
+      "target_verticals": ["beauty-cosmetics"],
+      "expected_canonical_records": 40,
+      "notes": "Conditional on preserving mandatory ODbL database notice and CC BY-SA author/source credit inside DemoImportRecord."
+    },
+    {
+      "source_id": "open_food_facts",
+      "name": "Open Food Facts",
+      "url": "https://world.openfoodfacts.org",
+      "metadata_approval_status": "conditional",
+      "image_approval_status": "conditional",
+      "metadata_license": "ODbL 1.0 / DbCL 1.0",
+      "image_license": "CC BY-SA 3.0 (contributor photos only)",
+      "attribution_required": true,
+      "allow_image_download": true,
+      "classification": "real_public_source",
+      "target_verticals": ["grocery-lifestyle"],
+      "expected_canonical_records": 33,
+      "notes": "Conditional on preserving mandatory ODbL attribution and CC BY-SA image credit inside DemoImportRecord."
+    },
+    {
+      "source_id": "kaggle_fashion_product_images",
+      "name": "Kaggle Fashion Product Images Dataset (Param Aggarwal)",
+      "url": "https://www.kaggle.com/datasets/paramaggarwal/fashion-product-images-dataset",
+      "metadata_approval_status": "conditional",
+      "image_approval_status": "pending_review",
+      "metadata_license": "MIT License (dataset compilation/CSV schema only)",
+      "image_license": "Unverified third-party fashion photography (NOT covered by compilation MIT grant)",
+      "attribution_required": true,
+      "allow_image_download": false,
+      "classification": "public_dataset_derived",
+      "target_verticals": ["clothing-apparel", "footwear", "watches-bags-accessories"],
+      "expected_canonical_records": 110,
+      "notes": "Only structural color/article-type taxonomy metadata is mapped onto fictional brands; bundled <id>.jpg photos are blocked (allow_image_download=false) until cleared and replaced by verified Pillow/CC0 renders."
+    },
+    {
+      "source_id": "dummyjson_products",
+      "name": "DummyJSON Products API",
+      "url": "https://dummyjson.com/products",
+      "metadata_approval_status": "conditional",
+      "image_approval_status": "pending_review",
+      "metadata_license": "MIT License (DummyJSON codebase/mock schema)",
+      "image_license": "Unverified third-party product CDN depictions (cdn.dummyjson.com)",
+      "attribution_required": true,
+      "allow_image_download": false,
+      "classification": "public_dataset_derived",
+      "target_verticals": ["electronics", "home-kitchen", "sports-fitness"],
+      "expected_canonical_records": 60,
+      "notes": "One-time schema template only with fictionalized brands/titles; image downloading from cdn.dummyjson.com is disabled (allow_image_download=false) until redistribution rights are cleared."
+    }
+  ],
+  "excluded_sources": [
+    {
+      "source_id": "amazon_reviews_2023",
+      "name": "Amazon Reviews 2023 Metadata (McAuley Lab)",
+      "url": "https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023",
+      "approval_status": "excluded",
+      "reason": "Academic research and non-commercial benchmarking only; external retail CDN image links lack commercial demo redistribution rights."
+    }
+  ],
+  "idempotency_and_provenance_policy": {
+    "demo_marker_strategy": "Dedicated DemoImportBatch and DemoImportRecord registry tracking every provisioned entity across accounts, vendors, shipping, catalog, orders, and notifications without modifying core domain tables.",
+    "vendor_email_domain": "vendor.clickbuy.example",
+    "customer_email_domain": "customer.clickbuy.example",
+    "natural_upsert_keys": {
+      "user": "email (lowercased)",
+      "vendor": "slug",
+      "category": "slug",
+      "brand": "slug",
+      "product": "slug",
+      "variant": "(product_id, attribute_signature)",
+      "offer": "(vendor_id, vendor_sku) and (vendor_id, product_variant_id)"
+    },
+    "changed_manifest_policy": "Reject differing manifest_version or manifest_sha256 on an already committed batch_id unless bumped to a new dataset_batch_id or --allow-manifest-upgrade is explicitly supplied.",
+    "manual_edit_policy": "Compare live DB record digest against DemoImportRecord.payload_sha256; preserve manually edited rows by default unless overridden explicitly.",
+    "partial_import_resume_policy": "Commit per logical aggregate inside atomic blocks with immediate DemoImportRecord checkpointing so re-runs resume uncommitted items cleanly.",
+    "dry_run_isolation_policy": "Wrap DB in rolled-back outer transaction savepoint, disable transaction.on_commit/Celery tasks, set locmem EmailBackend, and isolate MEDIA_ROOT/PRIVATE_MEDIA_ROOT to TemporaryDirectory.",
+    "cleanup_confirmation_policy": "Default cleanup_demo_dataset execution is read-only dry-run outputting blocked external references, manually edited skips, shared-media protections, and requiring --execute --confirm-batch <batch_id>."
+  },
+  "future_simulation_targets": {
+    "stage": "Stage 3 (Customer & Order Simulation)",
+    "synthetic_customers": 300,
+    "simulated_parent_orders": 600,
+    "target_vendor_sub_orders": "900-1400 (multi-vendor cart splits)",
+    "time_horizon_days": 90,
+    "payment_outcomes": {
+      "succeed": 0.75,
+      "pending_then_retry": 0.10,
+      "fail": 0.15
+    },
+    "fulfilment_outcomes": {
+      "pre_dispatch_cancel_rate": 0.06,
+      "return_request_rate_of_delivered": 0.08
+    },
+    "notes": "All simulated commerce executes strictly through existing checkout/order/payment/shipping/return services or APIs."
+  }
+}
