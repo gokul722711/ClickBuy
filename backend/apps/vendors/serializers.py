@@ -1,5 +1,8 @@
 """Serializers for applicant and administrator vendor onboarding workflows."""
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import (
@@ -10,6 +13,8 @@ from .models import (
     VendorApplicationDocument,
     VendorApplicationHistory,
 )
+
+User = get_user_model()
 
 
 class VendorSummarySerializer(serializers.ModelSerializer):
@@ -209,3 +214,89 @@ class AdminRejectApplicationSerializer(serializers.Serializer):
 
     rejection_reason = serializers.CharField()
     review_notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class VendorRegisterSerializer(serializers.Serializer):
+    """Atomic input validation for registering a vendor applicant account + initial application."""
+
+    email = serializers.EmailField(max_length=254)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    full_name = serializers.CharField(max_length=150)
+    phone_number = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, default=""
+    )
+
+    legal_name = serializers.CharField(max_length=200)
+    store_name = serializers.CharField(max_length=200)
+    desired_slug = serializers.SlugField(
+        max_length=200, required=False, allow_blank=True, default=""
+    )
+    business_type = serializers.ChoiceField(choices=BusinessType.choices)
+    registration_number = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+    business_email = serializers.EmailField(max_length=254)
+    business_phone = serializers.CharField(max_length=32)
+    country = serializers.CharField(max_length=100, default="India")
+    state = serializers.CharField(max_length=100)
+    city = serializers.CharField(max_length=100)
+    address_line = serializers.CharField()
+    postal_code = serializers.CharField(max_length=32)
+    business_description = serializers.CharField(
+        required=False, allow_blank=True, default=""
+    )
+    applicant_designation = serializers.CharField(max_length=120)
+
+    def validate_email(self, value):
+        normalized = User.objects.normalize_email(value)
+        if not normalized:
+            raise serializers.ValidationError("A valid email address is required.")
+        return normalized
+
+    def validate_full_name(self, value):
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Full name is required.")
+        return cleaned
+
+    def validate_password(self, value):
+        try:
+            validate_password(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(list(exc.messages)) from exc
+        return value
+
+    def validate(self, attrs):
+        required_business_fields = (
+            "legal_name",
+            "store_name",
+            "business_email",
+            "business_phone",
+            "country",
+            "state",
+            "city",
+            "address_line",
+            "postal_code",
+            "applicant_designation",
+        )
+        errors = {}
+        for field_name in required_business_fields:
+            raw = attrs.get(field_name, "")
+            cleaned = str(raw).strip()
+            if not cleaned:
+                errors[field_name] = ["This field may not be blank."]
+            else:
+                attrs[field_name] = cleaned
+
+        for optional_field in (
+            "phone_number",
+            "desired_slug",
+            "registration_number",
+            "business_description",
+        ):
+            if optional_field in attrs and attrs[optional_field] is not None:
+                attrs[optional_field] = str(attrs[optional_field]).strip()
+
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs

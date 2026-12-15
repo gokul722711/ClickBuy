@@ -78,6 +78,24 @@ export function RegisterForm() {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+      {safeNext.startsWith("/vendor") && (
+        <div className="rounded-md border border-accent/35 bg-accent-soft p-3 text-xs text-fg">
+          <p className="font-semibold text-accent-text">
+            Applying to sell on ClickBuy?
+          </p>
+          <p className="mt-1 text-fg-secondary">
+            Customer registration creates only a marketplace customer account.{" "}
+            <Link
+              href="/vendor/register"
+              className="font-semibold text-primary underline"
+            >
+              Use Vendor Registration
+            </Link>{" "}
+            to create your account and vendor application together.
+          </p>
+        </div>
+      )}
+
       {formBannerError && (
         <div
           role="alert"

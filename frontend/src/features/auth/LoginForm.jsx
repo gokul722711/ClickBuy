@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertCircle, LogOut } from "lucide-react";
+import { AlertCircle, ArrowRight, LogOut, Store } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { FormField } from "@/components/ui/FormField";
 import { Input } from "@/components/ui/Input";
@@ -12,6 +12,8 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { fetchAvailablePortals, loginWithPassword } from "@/lib/authApi";
 import { applyApiFieldErrors, useZodForm } from "@/lib/forms";
 import { getSafeRedirectPath } from "@/lib/redirects";
+import { formatStatusLabel } from "@/lib/utils";
+import { fetchMyVendorInvitations, fetchVendorApplications } from "@/lib/vendorApi";
 import { useAuth } from "./AuthProvider";
 import { loginSchema } from "./schemas";
 
@@ -43,6 +45,7 @@ export function LoginForm({ mode = "customer" }) {
 
   const [formBannerError, setFormBannerError] = useState(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isRedirectingAfterLogin, setIsRedirectingAfterLogin] = useState(false);
 
   const {
     register,
@@ -53,12 +56,14 @@ export function LoginForm({ mode = "customer" }) {
     defaultValues: { email: "", password: "" },
   });
 
+  const isVendorLoginFlow = mode === "customer" && safeNext.startsWith("/vendor");
+
   const canRedirectImmediately =
     isAuthenticated &&
     !isInitializing &&
     (mode === "admin"
       ? Boolean(adminPortal)
-      : !safeNext.startsWith("/vendor") || Boolean(vendorPortal));
+      : !isVendorLoginFlow || Boolean(vendorPortal && vendorPortal.vendors?.length > 0));
 
   useEffect(() => {
     if (canRedirectImmediately) {
@@ -87,17 +92,99 @@ export function LoginForm({ mode = "customer" }) {
           );
           return;
         }
-      } else {
-        await onAuthSuccess(loggedInUser);
+        setIsRedirectingAfterLogin(true);
+        toast({
+          variant: "success",
+          title: "Signed in",
+          description: `Welcome back, ${loggedInUser.full_name || loggedInUser.email}.`,
+        });
+        router.replace(safeNext);
+        return;
       }
 
-      toast({
-        variant: "success",
-        title: "Signed in",
-        description: `Welcome back, ${loggedInUser.full_name || loggedInUser.email}.`,
-      });
-      router.replace(safeNext);
+      const latestPortals = await onAuthSuccess(loggedInUser);
+      const latestVendorPortal = Array.isArray(latestPortals)
+        ? latestPortals.find((p) => p.portal === "vendor")
+        : null;
+      const hasApprovedVendorAccess = Boolean(
+        latestVendorPortal && latestVendorPortal.vendors?.length > 0,
+      );
+
+      if (!isVendorLoginFlow || hasApprovedVendorAccess) {
+        setIsRedirectingAfterLogin(true);
+        toast({
+          variant: "success",
+          title: "Signed in",
+          description: `Welcome back, ${loggedInUser.full_name || loggedInUser.email}.`,
+        });
+        router.replace(safeNext);
+        return;
+      }
+
+      // Vendor login without an approved active VendorMembership: route to onboarding/status.
+      const [appsRes, invitesRes] = await Promise.all([
+        fetchVendorApplications(),
+        fetchMyVendorInvitations().catch(() => null),
+      ]);
+      const apps = Array.isArray(appsRes?.results)
+        ? appsRes.results
+        : Array.isArray(appsRes)
+          ? appsRes
+          : [];
+      const invites = Array.isArray(invitesRes?.results)
+        ? invitesRes.results
+        : Array.isArray(invitesRes)
+          ? invitesRes
+          : [];
+      const latestApp = apps[0] || null;
+
+      if (latestApp?.status === "approved") {
+        toast({
+          variant: "warning",
+          title: latestApp.approved_vendor
+            ? "Vendor workspace unavailable"
+            : "Vendor provisioning incomplete",
+          description: !latestApp.approved_vendor
+            ? "Your application is marked approved, but vendor organization provisioning has not completed yet. Please contact an administrator."
+            : latestApp.approved_vendor.status === "suspended"
+              ? "Your vendor organization is currently suspended."
+              : "Your vendor membership is inactive or suspended.",
+        });
+      } else if (latestApp?.status === "rejected") {
+        toast({
+          variant: "warning",
+          title: "Vendor application rejected",
+          description:
+            "Review the rejection reason or submit a new application in Vendor Onboarding.",
+        });
+      } else if (
+        latestApp &&
+        ["draft", "submitted", "under_review", "info_requested"].includes(latestApp.status)
+      ) {
+        toast({
+          variant: "info",
+          title: `Application ${formatStatusLabel(latestApp.status)}`,
+          description:
+            "Signed in. Redirecting to Vendor Onboarding to check your application status.",
+        });
+      } else if (invites.length > 0) {
+        toast({
+          variant: "info",
+          title: "Pending vendor invitation",
+          description: "Signed in. Accept your team invitation to access the Vendor Portal.",
+        });
+      } else {
+        toast({
+          variant: "info",
+          title: "Vendor onboarding required",
+          description: `Signed in as ${loggedInUser.email}. Submit a vendor application to request Vendor Portal access.`,
+        });
+      }
+
+      setIsRedirectingAfterLogin(true);
+      router.replace("/vendor/onboarding");
     } catch (err) {
+      setIsRedirectingAfterLogin(false);
       setFormBannerError(applyApiFieldErrors(err, setError));
     }
   }
@@ -107,12 +194,18 @@ export function LoginForm({ mode = "customer" }) {
     try {
       await logout();
       setFormBannerError(null);
+      setIsRedirectingAfterLogin(false);
     } finally {
       setIsLoggingOut(false);
     }
   }
 
-  if (isAuthenticated && !canRedirectImmediately && !isInitializing) {
+  if (
+    isAuthenticated &&
+    !canRedirectImmediately &&
+    !isInitializing &&
+    !isRedirectingAfterLogin
+  ) {
     return (
       <div className="space-y-4">
         <div
@@ -125,13 +218,24 @@ export function LoginForm({ mode = "customer" }) {
           <p className="mt-1 text-xs text-fg-secondary">
             {mode === "admin"
               ? "This account does not have active ClickBuy platform administrator RBAC permissions."
-              : "This account does not currently have an active approved vendor membership."}
+              : "This account does not currently have an active approved vendor membership. Check your onboarding status or sign in with an approved vendor account."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isVendorLoginFlow && (
+            <Link
+              href="/vendor/onboarding"
+              className={buttonVariants({ variant: "primary", size: "sm" })}
+            >
+              <Store className="h-4 w-4" aria-hidden="true" />
+              Vendor Onboarding &amp; Status
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          )}
           <Button
             variant="outline"
+            size="sm"
             onClick={handleSwitchAccount}
             isLoading={isLoggingOut}
           >
@@ -140,7 +244,7 @@ export function LoginForm({ mode = "customer" }) {
           </Button>
           <Link
             href="/"
-            className={buttonVariants({ variant: "ghost", size: "md" })}
+            className={buttonVariants({ variant: "ghost", size: "sm" })}
           >
             Back to Marketplace
           </Link>
@@ -224,19 +328,41 @@ export function LoginForm({ mode = "customer" }) {
       </Button>
 
       {mode === "customer" && (
-        <p className="pt-2 text-center text-sm text-fg-secondary">
-          New to ClickBuy?{" "}
-          <Link
-            href={
-              searchParams.get("next")
-                ? `/register?next=${encodeURIComponent(safeNext)}`
-                : "/register"
-            }
-            className="font-medium text-primary hover:underline"
-          >
-            Create an account
-          </Link>
-        </p>
+        <div className="space-y-1.5 pt-2 text-center text-sm text-fg-secondary">
+          {isVendorLoginFlow ? (
+            <>
+              <p>
+                Want to sell on ClickBuy?{" "}
+                <Link
+                  href="/vendor/register"
+                  className="font-medium text-primary hover:underline"
+                >
+                  Apply &amp; Register as Vendor
+                </Link>
+              </p>
+              <p className="text-xs text-fg-muted">
+                Or{" "}
+                <Link href="/register" className="font-medium text-primary hover:underline">
+                  create a customer account
+                </Link>
+              </p>
+            </>
+          ) : (
+            <p>
+              New to ClickBuy?{" "}
+              <Link
+                href={
+                  searchParams.get("next")
+                    ? `/register?next=${encodeURIComponent(safeNext)}`
+                    : "/register"
+                }
+                className="font-medium text-primary hover:underline"
+              >
+                Create an account
+              </Link>
+            </p>
+          )}
+        </div>
       )}
     </form>
   );

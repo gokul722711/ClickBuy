@@ -51,6 +51,9 @@ class VendorApplicationAdmin(admin.ModelAdmin):
     raw_id_fields = ("applicant", "approved_vendor", "previous_application", "reviewed_by")
     readonly_fields = (
         "public_id",
+        "status",
+        "approved_vendor",
+        "reviewed_by",
         "submitted_at",
         "reviewed_at",
         "decided_at",

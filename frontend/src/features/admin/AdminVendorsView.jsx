@@ -333,6 +333,7 @@ export function AdminVendorsView() {
               <option value="submitted">Submitted</option>
               <option value="under_review">Under Review</option>
               <option value="info_requested">Info Requested</option>
+              <option value="draft">Draft</option>
               <option value="approved">Approved</option>
               <option value="rejected">Rejected</option>
             </Select>
@@ -361,6 +362,9 @@ export function AdminVendorsView() {
                         <Badge variant={vendorBadge(app.status)}>
                           {formatStatusLabel(app.status)}
                         </Badge>
+                        {app.status === "approved" && !app.approved_vendor ? (
+                          <Badge variant="warning">Provisioning Incomplete</Badge>
+                        ) : null}
                       </div>
                       <p className="text-xs text-fg-muted">
                         Applicant: {app.applicant_full_name} ({app.applicant_email}) ·{" "}
@@ -376,6 +380,18 @@ export function AdminVendorsView() {
                       >
                         Review Details
                       </Button>
+                      {app.status === "approved" && !app.approved_vendor ? (
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          onClick={() => {
+                            setAppAction({ mode: "approve", app });
+                            setAppNotes("Complete missing vendor provisioning");
+                          }}
+                        >
+                          Complete Provisioning
+                        </Button>
+                      ) : null}
                       {app.status === "submitted" ? (
                         <Button
                           size="xs"
@@ -550,6 +566,35 @@ export function AdminVendorsView() {
                         Download
                         <ExternalLink className="h-3 w-3" aria-hidden="true" />
                       </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <strong>Application History:</strong>
+              {(appDetailQuery.data.history || []).length === 0 ? (
+                <p className="mt-1 text-fg-muted">No history entries recorded.</p>
+              ) : (
+                <ul className="mt-2 space-y-1.5">
+                  {appDetailQuery.data.history.map((entry) => (
+                    <li
+                      key={entry.public_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-border px-3 py-2"
+                    >
+                      <div>
+                        <span className="font-medium text-fg">
+                          {formatStatusLabel(entry.action)}
+                        </span>
+                        {" · "}
+                        <span>
+                          {entry.from_status ? `${formatStatusLabel(entry.from_status)} → ` : ""}
+                          {formatStatusLabel(entry.to_status)}
+                        </span>
+                        {entry.actor_email ? ` (${entry.actor_email})` : ""}
+                        {entry.note ? ` — ${entry.note}` : ""}
+                      </div>
+                      <span className="text-fg-muted">{formatDateTime(entry.created_at)}</span>
                     </li>
                   ))}
                 </ul>

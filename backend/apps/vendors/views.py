@@ -3,12 +3,18 @@
 from django.http import FileResponse
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.serializers import AuthUserSerializer
+from apps.accounts.services import AccountServiceError
 from common.permissions import HasPlatformPermission
-from common.throttles import VendorApplicationSubmitThrottle, VendorDocumentUploadThrottle
+from common.throttles import (
+    AuthRegisterThrottle,
+    VendorApplicationSubmitThrottle,
+    VendorDocumentUploadThrottle,
+)
 
 from .selectors import (
     get_admin_application,
@@ -26,11 +32,13 @@ from .serializers import (
     VendorApplicationDocumentSerializer,
     VendorApplicationDocumentUploadSerializer,
     VendorApplicationWriteSerializer,
+    VendorRegisterSerializer,
 )
 from .services import (
     VendorServiceError,
     approve_vendor_application,
     create_vendor_application,
+    register_vendor_applicant,
     reject_vendor_application,
     remove_application_document,
     request_application_information,
@@ -66,6 +74,54 @@ def _private_document_download_response(document):
     )
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+class VendorRegisterView(APIView):
+    """Register a shared user identity together with an initial DRAFT vendor application."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [AuthRegisterThrottle]
+
+    def post(self, request):
+        serializer = VendorRegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        validated = dict(serializer.validated_data)
+        email = validated.pop("email")
+        password = validated.pop("password")
+        full_name = validated.pop("full_name")
+        phone_number = validated.pop("phone_number", "")
+        try:
+            user, application = register_vendor_applicant(
+                email=email,
+                password=password,
+                full_name=full_name,
+                phone_number=phone_number,
+                request=request,
+                **validated,
+            )
+        except AccountServiceError as exc:
+            details = {exc.field: [exc.message]} if exc.field else {}
+            return Response(
+                {
+                    "error": {
+                        "code": exc.code,
+                        "message": exc.message,
+                        "details": details,
+                    }
+                },
+                status=exc.status_code,
+            )
+        except VendorServiceError as exc:
+            return _service_error_response(exc)
+
+        return Response(
+            {
+                "user": AuthUserSerializer(user, context={"language": request.LANGUAGE_CODE}).data,
+                "application": ApplicantVendorApplicationSerializer(application).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class ApplicantApplicationListCreateView(APIView):

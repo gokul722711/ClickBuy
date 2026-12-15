@@ -185,16 +185,15 @@ export function AuthProvider({ children }) {
     async (authenticatedUser) => {
       clearProtectedCaches();
       queryClient.setQueryData(queryKeys.auth, authenticatedUser);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.portals });
-      await queryClient.refetchQueries({ queryKey: queryKeys.portals });
-      const latestPortals = queryClient.getQueryData(queryKeys.portals);
-      const isCustomer =
-        Array.isArray(latestPortals) &&
-        latestPortals.some((p) => p.portal === "customer");
+      const portalRes = await fetchAvailablePortals();
+      const latestPortals = Array.isArray(portalRes?.portals) ? portalRes.portals : [];
+      queryClient.setQueryData(queryKeys.portals, latestPortals);
+      const isCustomer = latestPortals.some((p) => p.portal === "customer");
       if (isCustomer) {
         await mergeGuestCart().catch(() => null);
       }
       await queryClient.invalidateQueries({ queryKey: queryKeys.cart });
+      return latestPortals;
     },
     [clearProtectedCaches, queryClient],
   );

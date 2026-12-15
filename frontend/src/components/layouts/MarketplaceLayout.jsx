@@ -236,7 +236,7 @@ export function MarketplaceLayout({ children }) {
                       <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                       Password &amp; Session
                     </DropdownMenuItem>
-                    {hasVendorAccess && (
+                    {hasVendorAccess ? (
                       <DropdownMenuItem
                         onClick={() => {
                           close();
@@ -248,6 +248,16 @@ export function MarketplaceLayout({ children }) {
                           aria-hidden="true"
                         />
                         Vendor Portal
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem
+                        onClick={() => {
+                          close();
+                          router.push("/vendor/onboarding");
+                        }}
+                      >
+                        <Store className="h-4 w-4 text-primary" aria-hidden="true" />
+                        Vendor Onboarding
                       </DropdownMenuItem>
                     )}
                     <div className="my-1 border-t border-border" />
@@ -397,7 +407,7 @@ export function MarketplaceLayout({ children }) {
                   >
                     My Account
                   </Link>
-                  {hasVendorAccess && (
+                  {hasVendorAccess ? (
                     <Link
                       href="/vendor"
                       onClick={() => setMobileMenuOpen(false)}
@@ -405,6 +415,15 @@ export function MarketplaceLayout({ children }) {
                     >
                       <Store className="h-4 w-4" aria-hidden="true" />
                       Vendor Portal
+                    </Link>
+                  ) : (
+                    <Link
+                      href="/vendor/onboarding"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-fg-secondary hover:bg-surface-muted hover:text-fg"
+                    >
+                      <Store className="h-4 w-4" aria-hidden="true" />
+                      Vendor Onboarding
                     </Link>
                   )}
                   <button
@@ -459,6 +478,9 @@ export function MarketplaceLayout({ children }) {
             </Link>
             <Link href="/cart" className="hover:text-fg">
               Cart
+            </Link>
+            <Link href="/vendor/register" className="hover:text-fg">
+              Become a Vendor
             </Link>
             <Link href="/login?next=%2Fvendor" className="hover:text-fg">
               Vendor Sign in

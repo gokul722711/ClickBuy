@@ -3,11 +3,15 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
 import { buttonVariants } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { ErrorState, PageLoadingState } from "@/components/ui/StateViews";
 import { buildLoginRedirectUrl } from "@/lib/redirects";
+import { queryKeys } from "@/lib/queryClient";
+import { formatStatusLabel } from "@/lib/utils";
+import { fetchVendorApplications } from "@/lib/vendorApi";
 import { useAuth } from "./AuthProvider";
 
 const PORTAL_DENIED_COPY = {
@@ -68,6 +72,22 @@ export function RouteGuard({
           ? Boolean(adminPortal)
           : true;
 
+  const vendorAppsQuery = useQuery({
+    queryKey: [...queryKeys.portals, "applications"],
+    queryFn: ({ signal }) => fetchVendorApplications({ signal }),
+    enabled: Boolean(
+      requirePortal === "vendor" && !isInitializing && isAuthenticated && !hasPortalAccess,
+    ),
+    retry: false,
+  });
+
+  const deniedApps = Array.isArray(vendorAppsQuery.data?.results)
+    ? vendorAppsQuery.data.results
+    : Array.isArray(vendorAppsQuery.data)
+      ? vendorAppsQuery.data
+      : [];
+  const latestVendorApp = deniedApps[0] || null;
+
   useEffect(() => {
     if (isInitializing || authError || isAuthenticated) {
       return;
@@ -107,10 +127,42 @@ export function RouteGuard({
   }
 
   if (!hasPortalAccess) {
-    const copy = PORTAL_DENIED_COPY[requirePortal] || {
+    let copy = PORTAL_DENIED_COPY[requirePortal] || {
       title: "Access denied",
       description: "You do not have permission to view this area.",
     };
+
+    if (requirePortal === "vendor" && latestVendorApp) {
+      if (latestVendorApp.status === "approved") {
+        copy = {
+          title: !latestVendorApp.approved_vendor
+            ? "Vendor provisioning incomplete"
+            : latestVendorApp.approved_vendor.status === "suspended"
+              ? "Vendor organization suspended"
+              : "Vendor membership inactive",
+          description: !latestVendorApp.approved_vendor
+            ? "Your vendor application is marked approved, but the vendor organization and membership have not been provisioned yet. Please contact a ClickBuy administrator."
+            : latestVendorApp.approved_vendor.status === "suspended"
+              ? "Your vendor organization is currently suspended by ClickBuy administration and cannot access the Vendor Workspace."
+              : "Your vendor membership is inactive or suspended. Contact your vendor owner or check Vendor Onboarding.",
+        };
+      } else if (latestVendorApp.status === "rejected") {
+        copy = {
+          title: "Vendor application rejected",
+          description: latestVendorApp.rejection_reason
+            ? `Your vendor application was rejected: ${latestVendorApp.rejection_reason}`
+            : "Your vendor application was rejected. Review the details or submit a reapplication on Vendor Onboarding.",
+        };
+      } else {
+        copy = {
+          title: `Vendor onboarding: ${formatStatusLabel(latestVendorApp.status)}`,
+          description:
+            latestVendorApp.status === "draft"
+              ? "Your vendor application is still in draft. Verify your email and submit it on Vendor Onboarding for administrator review."
+              : "Your vendor application is awaiting administrator review. Vendor Workspace access unlocks only after approval.",
+        };
+      }
+    }
 
     return (
       <div className="flex min-h-[70vh] items-center justify-center px-4 py-12">

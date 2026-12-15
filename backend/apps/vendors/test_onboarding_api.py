@@ -4,6 +4,7 @@ import io
 import os
 import shutil
 import tempfile
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
@@ -20,6 +21,7 @@ from apps.vendors.models import (
     Vendor,
     VendorApplication,
     VendorApplicationDocument,
+    VendorApplicationHistory,
     VendorMembership,
     VendorStatus,
 )
@@ -477,3 +479,255 @@ class VendorOnboardingWorkflowTests(TestCase):
             HTTP_X_CSRFTOKEN=rotated,
         )
         self.assertEqual(allowed.status_code, 201)
+
+    def test_atomic_vendor_registration_creates_user_application_and_history_without_vendor(self):
+        client = APIClient()
+        payload = {
+            "email": "NewSeller@Example.COM",
+            "password": "StrongPassword!2026",
+            "full_name": "Meera Nair",
+            "phone_number": "+919800011122",
+            **_valid_business_payload(store_name="Malabar Crafts", desired_slug="malabar-crafts"),
+        }
+        res = client.post(reverse("vendor-register"), payload, format="json")
+        self.assertEqual(res.status_code, 201)
+        body = res.json()
+        self.assertEqual(body["user"]["email"], "newseller@example.com")
+        self.assertFalse(body["user"]["is_email_verified"])
+        self.assertEqual(body["application"]["status"], ApplicationStatus.DRAFT)
+        self.assertEqual(body["application"]["store_name"], "Malabar Crafts")
+
+        user = User.objects.get(email="newseller@example.com")
+        self.assertTrue(CustomerProfile.objects.filter(user=user).exists())
+        self.assertTrue(user.user_roles.filter(role__code="registered_customer").exists())
+        app = VendorApplication.objects.get(applicant=user)
+        self.assertEqual(app.status, ApplicationStatus.DRAFT)
+        self.assertEqual(
+            VendorApplicationHistory.objects.filter(application=app, action="created").count(),
+            1,
+        )
+        # Never auto-creates an approved Vendor or VendorMembership
+        self.assertEqual(Vendor.objects.count(), 0)
+        self.assertEqual(VendorMembership.objects.count(), 0)
+
+        # User signs in with session auth, gets customer portal only, and is denied vendor APIs
+        login_res = client.post(
+            reverse("auth-login"),
+            {"email": "newseller@example.com", "password": "StrongPassword!2026"},
+            format="json",
+        )
+        self.assertEqual(login_res.status_code, 200)
+        portals_res = client.get(reverse("portal-list"))
+        self.assertEqual(portals_res.status_code, 200)
+        portal_types = [p["portal"] for p in portals_res.json()["portals"]]
+        self.assertEqual(portal_types, ["customer"])
+
+        denied_vendor = client.get(reverse("vendor-profile"))
+        self.assertEqual(denied_vendor.status_code, 403)
+
+    def test_vendor_registration_rollback_and_duplicate_checks(self):
+        client = APIClient()
+        initial_users = User.objects.count()
+
+        # Invalid/incomplete vendor application leaves zero User/CustomerProfile/Application rows
+        bad_res = client.post(
+            reverse("vendor-register"),
+            {
+                "email": "incomplete@example.com",
+                "password": "StrongPassword!2026",
+                "full_name": "Incomplete Seller",
+                "store_name": "Only Store",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_res.status_code, 400)
+        self.assertEqual(User.objects.count(), initial_users)
+        self.assertEqual(VendorApplication.objects.count(), 0)
+
+        # Simulated failure inside application creation rolls back the outer User write too
+        with patch(
+            "apps.vendors.services.create_vendor_application",
+            side_effect=RuntimeError("simulated db error"),
+        ):
+            with self.assertRaises(RuntimeError):
+                client.post(
+                    reverse("vendor-register"),
+                    {
+                        "email": "rollback@example.com",
+                        "password": "StrongPassword!2026",
+                        "full_name": "Rollback Seller",
+                        **_valid_business_payload(),
+                    },
+                    format="json",
+                )
+        self.assertFalse(User.objects.filter(email="rollback@example.com").exists())
+        self.assertEqual(User.objects.count(), initial_users)
+
+        # Successful registration followed by case-insensitive duplicate email is rejected
+        ok_res = client.post(
+            reverse("vendor-register"),
+            {
+                "email": "seller.dup@example.com",
+                "password": "StrongPassword!2026",
+                "full_name": "Dup Seller",
+                **_valid_business_payload(store_name="Dup Store", desired_slug="dup-store"),
+            },
+            format="json",
+        )
+        self.assertEqual(ok_res.status_code, 201)
+
+        dup_res = client.post(
+            reverse("vendor-register"),
+            {
+                "email": "SELLER.DUP@example.com",
+                "password": "StrongPassword!2026",
+                "full_name": "Dup Seller 2",
+                **_valid_business_payload(store_name="Dup Store 2", desired_slug="dup-store-2"),
+            },
+            format="json",
+        )
+        self.assertEqual(dup_res.status_code, 400)
+        self.assertEqual(dup_res.json()["error"]["code"], "email_already_exists")
+
+        # Duplicate active application by same user rejected with 409 Conflict
+        client.force_authenticate(user=User.objects.get(email="seller.dup@example.com"))
+        dup_app = client.post(
+            self.list_create_url,
+            _valid_business_payload(store_name="Second Draft"),
+            format="json",
+        )
+        self.assertEqual(dup_app.status_code, 409)
+        self.assertEqual(dup_app.json()["error"]["code"], "active_application_exists")
+
+    def test_full_vendor_onboarding_super_admin_visibility_and_r08_isolation(self):
+        seller_client = APIClient()
+        reg_res = seller_client.post(
+            reverse("vendor-register"),
+            {
+                "email": "e2evendor@example.com",
+                "password": "StrongPassword!2026",
+                "full_name": "E2E Vendor",
+                **_valid_business_payload(store_name="E2E Store", desired_slug="e2e-store"),
+            },
+            format="json",
+        )
+        self.assertEqual(reg_res.status_code, 201)
+        app_uuid = reg_res.json()["application"]["public_id"]
+
+        seller_user = User.objects.get(email="e2evendor@example.com")
+        seller_user.is_email_verified = True
+        seller_user.save(update_fields=["is_email_verified"])
+        seller_client.post(
+            reverse("auth-login"),
+            {"email": "e2evendor@example.com", "password": "StrongPassword!2026"},
+            format="json",
+        )
+        submit_res = seller_client.post(
+            reverse("vendor-application-submit", kwargs={"application_uuid": app_uuid})
+        )
+        self.assertEqual(submit_res.status_code, 200)
+        self.assertEqual(submit_res.json()["status"], ApplicationStatus.SUBMITTED)
+
+        # Super Admin sees submitted application + history, and ZERO Vendor rows prior to approval
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=self.ops_admin)
+        admin_apps = admin_client.get(
+            reverse("admin-vendor-application-list"), {"status": ApplicationStatus.SUBMITTED}
+        )
+        self.assertEqual(admin_apps.status_code, 200)
+        matched = [a for a in admin_apps.json()["results"] if a["public_id"] == app_uuid]
+        self.assertEqual(len(matched), 1)
+        self.assertGreaterEqual(len(matched[0]["history"]), 2)
+        self.assertEqual(admin_client.get(reverse("admin-vendor-list")).json()["results"], [])
+
+        # Approve -> creates Vendor + VendorMembership; portal unlocks and Super Admin lists it
+        approve_res = admin_client.post(
+            reverse("admin-vendor-application-approve", kwargs={"application_uuid": app_uuid}),
+            {"review_notes": "Approved for E2E test"},
+            format="json",
+        )
+        self.assertEqual(approve_res.status_code, 200)
+        vendor_uuid = approve_res.json()["approved_vendor"]["public_id"]
+
+        portals = seller_client.get(reverse("portal-list")).json()["portals"]
+        vendor_portal = next((p for p in portals if p["portal"] == "vendor"), None)
+        self.assertIsNotNone(vendor_portal)
+        self.assertEqual(vendor_portal["vendors"][0]["public_id"], vendor_uuid)
+
+        admin_vendors = admin_client.get(reverse("admin-vendor-list")).json()["results"]
+        self.assertTrue(any(v["public_id"] == vendor_uuid for v in admin_vendors))
+
+        # R-08 vendor access succeeds for own vendor_uuid, blocks foreign X-Vendor-ID
+        other_vendor = Vendor.objects.create(
+            name="Other Vendor", slug="other-vendor-r08", status=VendorStatus.APPROVED
+        )
+        ok_profile = seller_client.get(
+            reverse("vendor-r08-profile", kwargs={"vendor_uuid": vendor_uuid}),
+            HTTP_X_VENDOR_ID=vendor_uuid,
+        )
+        self.assertEqual(ok_profile.status_code, 200)
+        cross_profile = seller_client.get(
+            reverse("vendor-r08-profile", kwargs={"vendor_uuid": other_vendor.public_id}),
+            HTTP_X_VENDOR_ID=str(other_vendor.public_id),
+        )
+        self.assertEqual(cross_profile.status_code, 403)
+        header_mismatch = seller_client.get(
+            reverse("vendor-r08-profile", kwargs={"vendor_uuid": vendor_uuid}),
+            HTTP_X_VENDOR_ID=str(other_vendor.public_id),
+        )
+        self.assertEqual(header_mismatch.status_code, 403)
+
+    def test_recover_approved_application_missing_vendor_provisioning(self):
+        app_client = APIClient()
+        app_client.force_authenticate(user=self.applicant)
+        app_uuid = app_client.post(
+            self.list_create_url,
+            _valid_business_payload(store_name="Recover Store", desired_slug="recover-store"),
+            format="json",
+        ).json()["public_id"]
+
+        # Simulate legacy/direct-DB corruption where status='approved' without Vendor or Membership
+        VendorApplication.objects.filter(public_id=app_uuid).update(
+            status=ApplicationStatus.APPROVED
+        )
+        self.assertEqual(Vendor.objects.count(), 0)
+        self.assertEqual(VendorMembership.objects.count(), 0)
+
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=self.ops_admin)
+        approve_url = reverse(
+            "admin-vendor-application-approve", kwargs={"application_uuid": app_uuid}
+        )
+        recovered = admin_client.post(
+            approve_url, {"review_notes": "Recovered missing provisioning"}, format="json"
+        )
+        self.assertEqual(recovered.status_code, 200)
+        vendor_uuid = recovered.json()["approved_vendor"]["public_id"]
+
+        self.assertEqual(Vendor.objects.count(), 1)
+        self.assertEqual(VendorMembership.objects.filter(user=self.applicant).count(), 1)
+        self.assertEqual(
+            VendorApplicationHistory.objects.filter(
+                application__public_id=app_uuid, action="approved"
+            ).count(),
+            1,
+        )
+
+        # Idempotent retry creates no duplicates
+        retry = admin_client.post(approve_url, {}, format="json")
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(Vendor.objects.count(), 1)
+        self.assertEqual(VendorMembership.objects.filter(user=self.applicant).count(), 1)
+
+        # Portal discovery & R-08 vendor profile now succeed
+        portals = app_client.get(reverse("portal-list")).json()["portals"]
+        vp = next((p for p in portals if p["portal"] == "vendor"), None)
+        self.assertIsNotNone(vp)
+        self.assertEqual(vp["vendors"][0]["public_id"], vendor_uuid)
+        self.assertEqual(
+            app_client.get(
+                reverse("vendor-r08-profile", kwargs={"vendor_uuid": vendor_uuid}),
+                HTTP_X_VENDOR_ID=vendor_uuid,
+            ).status_code,
+            200,
+        )

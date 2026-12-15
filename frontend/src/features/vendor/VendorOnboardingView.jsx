@@ -17,6 +17,7 @@ import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/ui/ToastProvider";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { getErrorMessage } from "@/lib/apiClient";
+import { sendVerificationEmail } from "@/lib/authApi";
 import { queryKeys } from "@/lib/queryClient";
 import { formatDateTime, formatStatusLabel } from "@/lib/utils";
 import {
@@ -62,7 +63,8 @@ function appStatusVariant(status) {
 export function VendorOnboardingView() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const { user } = useAuth();
+  const { user, vendorPortal } = useAuth();
+  const hasVendorAccess = Boolean(vendorPortal && vendorPortal.vendors?.length > 0);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState(null);
@@ -149,6 +151,24 @@ export function VendorOnboardingView() {
       toast({
         variant: "error",
         title: "Submission failed",
+        description: getErrorMessage(err),
+      });
+    },
+  });
+
+  const resendVerifyMutation = useMutation({
+    mutationFn: () => sendVerificationEmail({ email: user?.email }),
+    onSuccess: (res) => {
+      toast({
+        variant: "success",
+        title: "Verification email sent",
+        description: res?.detail || "Check your inbox (or dev server log) for the verification link.",
+      });
+    },
+    onError: (err) => {
+      toast({
+        variant: "error",
+        title: "Could not send verification email",
         description: getErrorMessage(err),
       });
     },
@@ -245,6 +265,13 @@ export function VendorOnboardingView() {
       ? applicationsQuery.data
       : [];
 
+  const hasActiveOrApprovedApp = applications.some((app) =>
+    ["draft", "submitted", "under_review", "info_requested", "approved"].includes(
+      app.status,
+    ),
+  );
+  const hasRejectedApp = applications.some((app) => app.status === "rejected");
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -253,13 +280,17 @@ export function VendorOnboardingView() {
         description="Use your shared ClickBuy customer identity to accept a team invitation or apply to sell on the marketplace."
         actions={
           <div className="flex gap-2">
-            <Link href="/vendor" className={buttonVariants({ variant: "outline", size: "sm" })}>
-              Open Vendor Portal
-            </Link>
-            <Button size="sm" onClick={openNewApp}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              New Application
-            </Button>
+            {hasVendorAccess && (
+              <Link href="/vendor" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                Open Vendor Portal
+              </Link>
+            )}
+            {!hasActiveOrApprovedApp && (
+              <Button size="sm" onClick={openNewApp}>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                {hasRejectedApp ? "Reapply as Vendor" : "New Application"}
+              </Button>
+            )}
           </div>
         }
       />
@@ -271,12 +302,22 @@ export function VendorOnboardingView() {
               Your email address is not yet verified. You can save drafts and upload
               documents now, but email verification is required before final submission.
             </span>
-            <Link
-              href="/account/security"
-              className={buttonVariants({ size: "xs", variant: "outline" })}
-            >
-              Verify Email in Account Security
-            </Link>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="xs"
+                variant="primary"
+                loading={resendVerifyMutation.isPending}
+                onClick={() => resendVerifyMutation.mutate()}
+              >
+                Send Verification Email
+              </Button>
+              <Link
+                href="/account/security"
+                className={buttonVariants({ size: "xs", variant: "outline" })}
+              >
+                Verify Email in Account Security
+              </Link>
+            </div>
           </CardContent>
         </Card>
       ) : null}
@@ -425,15 +466,61 @@ export function VendorOnboardingView() {
                         ) : null}
                       </div>
                     </div>
+                    {app.status === "draft" ? (
+                      <p className="rounded bg-surface-muted p-2 text-xs text-fg-secondary">
+                        Draft application — complete business details, verify your email, upload supporting documents, and click Submit for administrator review.
+                      </p>
+                    ) : null}
+                    {app.status === "submitted" || app.status === "under_review" ? (
+                      <p className="rounded bg-info-soft p-2 text-xs text-fg">
+                        {app.status === "submitted"
+                          ? "Submitted — awaiting platform administrator review. Vendor Workspace access unlocks upon approval."
+                          : "Currently under review by ClickBuy administrators."}
+                      </p>
+                    ) : null}
+                    {app.status === "approved" && !app.approved_vendor ? (
+                      <p className="rounded bg-warning/10 p-2 text-xs text-fg">
+                        <strong>Provisioning Incomplete:</strong> Your application status is approved, but your vendor organization and owner membership have not been provisioned yet. Contact a platform administrator to complete provisioning.
+                      </p>
+                    ) : app.status === "approved" &&
+                    app.approved_vendor?.status === "suspended" ? (
+                      <p className="rounded bg-danger/10 p-2 text-xs text-danger">
+                        <strong>Vendor Suspended:</strong> Your vendor organization (
+                        {app.approved_vendor.name}) is currently suspended and cannot access the Vendor Workspace.
+                      </p>
+                    ) : app.status === "approved" && hasVendorAccess ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-success/10 p-2 text-xs text-fg">
+                        <span>
+                          Approved vendor: <strong>{app.approved_vendor?.name}</strong>
+                        </span>
+                        <Link
+                          href="/vendor"
+                          className={buttonVariants({ size: "xs", variant: "primary" })}
+                        >
+                          Open Vendor Portal
+                        </Link>
+                      </div>
+                    ) : app.status === "approved" ? (
+                      <p className="rounded bg-warning/10 p-2 text-xs text-fg">
+                        Application approved, but your vendor membership is currently inactive or suspended.
+                      </p>
+                    ) : null}
                     {app.info_requested_message ? (
                       <p className="rounded bg-warning/10 p-2 text-xs text-fg">
                         <strong>Reviewer note:</strong> {app.info_requested_message}
                       </p>
                     ) : null}
                     {app.rejection_reason ? (
-                      <p className="rounded bg-danger/10 p-2 text-xs text-danger">
-                        <strong>Rejection reason:</strong> {app.rejection_reason}
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-danger/10 p-2 text-xs text-danger">
+                        <span>
+                          <strong>Rejection reason:</strong> {app.rejection_reason}
+                        </span>
+                        {!hasActiveOrApprovedApp && (
+                          <Button size="xs" variant="outline" onClick={openNewApp}>
+                            Reapply as Vendor
+                          </Button>
+                        )}
+                      </div>
                     ) : null}
                   </div>
                 );

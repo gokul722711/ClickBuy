@@ -9,6 +9,8 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.accounts.models import RBACScope, Role, User
+from apps.accounts.selectors import get_customer_auth_context
+from apps.accounts.services import create_customer_records, send_verification_email
 from common.audit import record_audit_log
 
 from .models import (
@@ -188,6 +190,51 @@ def create_vendor_application(*, applicant, **data):
         ) from exc
 
     return get_applicant_application(applicant, application.public_id)
+
+
+def register_vendor_applicant(
+    *,
+    email,
+    password,
+    full_name,
+    phone_number="",
+    request=None,
+    **application_data,
+):
+    """
+    Atomically create a User, CustomerProfile, customer role, and initial DRAFT VendorApplication.
+
+    Never auto-creates an approved Vendor or VendorMembership during registration.
+    """
+    missing = {}
+    for field, label in REQUIRED_SUBMISSION_FIELDS:
+        value = application_data.get(field, "")
+        if not str(value).strip():
+            missing[field] = [f"{label} is required."]
+    if missing:
+        raise VendorServiceError(
+            "Complete all required vendor application details before registering.",
+            code="incomplete_application",
+            status_code=400,
+            details=missing,
+        )
+
+    with transaction.atomic():
+        user = create_customer_records(
+            email=email,
+            password=password,
+            full_name=full_name,
+            phone_number=phone_number,
+        )
+        application = create_vendor_application(applicant=user, **application_data)
+
+    if request is not None and hasattr(request, "session"):
+        from apps.cart.services import merge_guest_cart_into_user_cart
+
+        merge_guest_cart_into_user_cart(request=request, user=user)
+
+    send_verification_email(user)
+    return get_customer_auth_context(user), application
 
 
 def update_vendor_application(*, applicant, application_uuid, **data):
@@ -541,21 +588,35 @@ def approve_vendor_application(*, admin_user, application_uuid, review_notes="")
                 status_code=500,
             )
 
-        # Idempotent retry guard
+        # Idempotent retry guard when already approved and provisioned;
+        # if status is APPROVED with missing approved_vendor, allow atomic recovery below.
         if application.status == ApplicationStatus.APPROVED and application.approved_vendor_id:
-            VendorMembership.objects.get_or_create(
+            membership, created = VendorMembership.objects.get_or_create(
                 user=application.applicant,
                 vendor=application.approved_vendor,
                 defaults={
                     "role": vendor_owner_role,
                     "status": MembershipStatus.ACTIVE,
-                    "is_default": True,
+                    "is_default": not VendorMembership.objects.filter(
+                        user=application.applicant
+                    ).exists(),
                     "invited_by": admin_user,
                 },
             )
+            if not created and (
+                membership.role_id != vendor_owner_role.id
+                or membership.status != MembershipStatus.ACTIVE
+            ):
+                membership.role = vendor_owner_role
+                membership.status = MembershipStatus.ACTIVE
+                membership.save(update_fields=["role", "status", "updated_at"])
             return get_admin_application(application.public_id)
 
-        if application.status not in {ApplicationStatus.SUBMITTED, ApplicationStatus.UNDER_REVIEW}:
+        if application.status not in {
+            ApplicationStatus.SUBMITTED,
+            ApplicationStatus.UNDER_REVIEW,
+            ApplicationStatus.APPROVED,
+        }:
             raise VendorServiceError(
                 f"Cannot approve application from '{application.status}' status.",
                 code="invalid_state_transition",

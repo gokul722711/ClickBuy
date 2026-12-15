@@ -32,6 +32,14 @@ export function registerCustomer({ email, password, full_name, phone_number = ""
 }
 
 /**
+ * Atomically register a ClickBuy user account together with a DRAFT VendorApplication
+ * (never auto-creating an approved Vendor or VendorMembership).
+ */
+export function registerVendor(payload) {
+  return apiPost("/vendors/register/", payload);
+}
+
+/**
  * End the current authenticated Django session (CSRF protected).
  */
 export function logoutSession() {

@@ -14,9 +14,11 @@ from .views import (
     ApplicantApplicationDocumentListUploadView,
     ApplicantApplicationListCreateView,
     ApplicantApplicationSubmitView,
+    VendorRegisterView,
 )
 
 urlpatterns = [
+    path("register/", VendorRegisterView.as_view(), name="vendor-register"),
     path("invitations/", UserVendorInvitationListView.as_view(), name="vendor-invitation-list"),
     path(
         "invitations/<uuid:membership_uuid>/accept/",

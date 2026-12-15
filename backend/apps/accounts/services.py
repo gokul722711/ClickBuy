@@ -78,6 +78,9 @@ def _create_customer_records(email, password, full_name, phone_number):
     return user
 
 
+create_customer_records = _create_customer_records
+
+
 def register_customer(*, email, password, full_name, phone_number="", request=None):
     """Register a customer account, assign role, merge any guest cart, and send email."""
     user = _create_customer_records(
